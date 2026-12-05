@@ -1,0 +1,476 @@
+// SPDX-License-Identifier: GPL-2.0+
+//
+// Wink Hub v1 (ASSY 40-00007-01), i.MX283, 64 MB DDR2.
+//
+// Derived from imx28-evk.dts. Pin assignments come from the stock 2.6.35
+// board file's pin table (decoded from mtd4) and from PINCTRL registers read
+// on the running stock system on 2026-12-05. See ../docs/stock-pinmux.md.
+//
+// DRAFT. Not yet booted.
+
+/dts-v1/;
+#include <dt-bindings/gpio/gpio.h>
+#include "imx28.dtsi"
+
+/ {
+	model = "Wink Hub v1";
+	compatible = "wink,hub-v1", "fsl,imx28";
+
+	chosen {
+		/*
+		 * Test bootargs. The kernel is built without ARM_ATAG_DTB_COMPAT,
+		 * so U-Boot's bootargs (ubi.mtd=5, init=/bin/sh) are ignored and
+		 * the first boots run from the built-in initramfs.
+		 */
+		bootargs = "console=ttyAMA0,115200 earlycon";
+		stdout-path = &duart;
+	};
+
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x40000000 0x04000000>;
+	};
+
+	leds {
+		/*
+		 * Stock names led-pwm0/1/2 on pads PWM0, PWM1, PWM3.
+		 * Colours and polarity not yet checked.
+		 */
+		compatible = "pwm-leds";
+
+		led-0 {
+			label = "wink:pwm0";
+			pwms = <&pwm 0 5000000 0>;
+			max-brightness = <255>;
+		};
+
+		led-1 {
+			label = "wink:pwm1";
+			pwms = <&pwm 1 5000000 0>;
+			max-brightness = <255>;
+		};
+
+		led-2 {
+			label = "wink:pwm3";
+			pwms = <&pwm 3 5000000 0>;
+			max-brightness = <255>;
+		};
+	};
+};
+
+/* Debug console, JP5. I2C0_SCL/SDA pads, alt2. Linux name ttyAMA0. */
+&duart {
+	pinctrl-names = "default";
+	pinctrl-0 = <&duart_pins_wink>;
+	status = "okay";
+};
+
+/* Bluetooth. Full 4-wire UART. */
+&auart0 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&auart0_pins_a>;
+	uart-has-rtscts;
+	status = "okay";
+};
+
+/* Z-Wave. */
+&auart1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&auart1_2pins_a>;
+	status = "okay";
+};
+
+/* Lutron Clear Connect (STM32), 115200. SSP2_SCK/MOSI pads. */
+&auart2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&auart2_2pins_a>;
+	status = "okay";
+};
+
+/* Kidde. SSP2_MISO/SS0 pads. */
+&auart3 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&auart3_2pins_a>;
+	status = "okay";
+};
+
+/*
+ * Zigbee EM357 NCP. SAIF0 pads, alt2. Stock muxes CTS/RTS too, but the stock
+ * stack runs XON/XOFF, so uart-has-rtscts is left off for now.
+ */
+&auart4 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&auart4_pins_wink>;
+	status = "okay";
+};
+
+&gpmi {
+	pinctrl-names = "default";
+	pinctrl-0 = <&gpmi_pins_a &gpmi_status_cfg &gpmi_pins_wink>;
+	status = "okay";
+
+	/*
+	 * Stock offsets, names from U-Boot's mtdparts. All read-only until a
+	 * kernel has been tested and the user has approved NAND writes.
+	 */
+	partitions {
+		compatible = "fixed-partitions";
+		#address-cells = <1>;
+		#size-cells = <1>;
+
+		partition@0 {
+			label = "u-boot";
+			reg = <0x00000000 0x00300000>;
+			read-only;
+		};
+
+		partition@300000 {
+			label = "updater-kernel";
+			reg = <0x00300000 0x00400000>;
+			read-only;
+		};
+
+		partition@700000 {
+			label = "updater-rootfs";
+			reg = <0x00700000 0x01c00000>;
+			read-only;
+		};
+
+		partition@2300000 {
+			label = "database";
+			reg = <0x02300000 0x00800000>;
+			read-only;
+		};
+
+		partition@2b00000 {
+			label = "app-kernel";
+			reg = <0x02b00000 0x00800000>;
+			read-only;
+		};
+
+		partition@3300000 {
+			label = "app-rootfs";
+			reg = <0x03300000 0x04d00000>;
+			read-only;
+		};
+	};
+};
+
+&lradc {
+	status = "okay";
+};
+
+/*
+ * FEC0, RMII to LAN8742A at MDIO address 0. The i.MX drives the 50 MHz
+ * REF_CLK out of ENET_CLK ("enet_out" clock in imx28.dtsi). The PHY has no
+ * crystal. No MAC address is stored (U-Boot env has 00:04:00:00:00:00), so
+ * the kernel picks a random one until one is assigned here.
+ */
+&mac0 {
+	phy-mode = "rmii";
+	pinctrl-names = "default";
+	pinctrl-0 = <&mac0_pins_a>;
+	phy-handle = <&ethphy0>;
+	status = "okay";
+
+	mdio {
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		/*
+		 * PHY nRST = GPIO1_11 (pad LCD_D11). Wink's U-Boot leaves it
+		 * low. Bus-level reset so the PHY is out of reset before the
+		 * bus is scanned. LAN8742A needs >= 100 us low.
+		 */
+		reset-gpios = <&gpio1 11 GPIO_ACTIVE_LOW>;
+		reset-delay-us = <1000>;
+		reset-post-delay-us = <5000>;
+
+		ethphy0: ethernet-phy@0 {
+			compatible = "ethernet-phy-id0007.c131",
+				     "ethernet-phy-ieee802.3-c22";
+			reg = <0>;
+			/* "Eth INT" = GPIO1_17 in the stock table; unverified. */
+		};
+	};
+};
+
+&pwm {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pwm0_pins_a &pwm1_pins_wink &pwm3_pins_a>;
+	status = "okay";
+};
+
+/*
+ * Wi-Fi, Broadcom SDIO, 4-bit on SSP0. Stock driver is out-of-tree dhd.ko.
+ * Chip not identified yet. Disabled until Ethernet works.
+ */
+&ssp0 {
+	compatible = "fsl,imx28-mmc";
+	pinctrl-names = "default";
+	pinctrl-0 = <&mmc0_4bit_pins_wink &mmc0_sck_cfg>;
+	bus-width = <4>;
+	non-removable;
+	cap-sdio-irq;
+	status = "disabled";
+};
+
+/*
+ * SSP2 on the SSP0_DATA4-7 pads (alt1). Muxed by the stock kernel; target
+ * unknown (possibly the Z-Wave SPI programming lines at JP6). Disabled.
+ */
+&ssp2 {
+	#address-cells = <1>;
+	#size-cells = <0>;
+	compatible = "fsl,imx28-spi";
+	pinctrl-names = "default";
+	pinctrl-0 = <&spi2_pins_wink>;
+	status = "disabled";
+};
+
+&gpio1 {
+	gpio-line-names =
+		"", "", "", "", "", "",
+		"CL_RF_LINK_IRQ",	/* 1_6  stock: out high */
+		"ZWAVE_RESET",		/* 1_7  stock: input, pull-up */
+		"LUT_CC_BUTTON",	/* 1_8  stock: out high */
+		"ZIGBEE_RESET",		/* 1_9  stock: out high */
+		"LUTRON_RESET",		/* 1_10 stock: out high */
+		"ETH_PHY_RESET",	/* 1_11 mdio reset-gpios */
+		"ZIGBEE_INT",		/* 1_12 stock: input */
+		"WIFI_PWRDN",		/* 1_13 stock: out high */
+		"BT_PWRDN",		/* 1_14 stock: out high */
+		"KIDDE_RESET",		/* 1_15 stock: out high */
+		"KIDDE_DATA",		/* 1_16 stock: input */
+		"ETH_INT",		/* 1_17 stock: input */
+		"WIFI_WAKE",		/* 1_18 stock: out high */
+		"KIDDE_RF_CLK",		/* 1_19 stock: out high */
+		"KIDDE_GPIO",		/* 1_20 stock: input */
+		"BT_POST_WAKE",		/* 1_21 stock: input */
+		"BT_WAKE",		/* 1_22 stock: out high */
+		"WIFI_WAKE2",		/* 1_23 stock: out high */
+		"", "", "", "", "", "", "", "";
+
+	/*
+	 * Hogs reproduce the stock kernel's output state so the radios come
+	 * up as they do on stock firmware. Drop a hog when userspace needs
+	 * to drive that line (for example, to reset the Zigbee NCP).
+	 */
+	cl-rf-link-irq-hog {
+		gpio-hog;
+		gpios = <6 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "CL_RF_LINK_IRQ";
+	};
+
+	lut-cc-button-hog {
+		gpio-hog;
+		gpios = <8 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "LUT_CC_BUTTON";
+	};
+
+	zigbee-reset-hog {
+		gpio-hog;
+		gpios = <9 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "ZIGBEE_RESET";
+	};
+
+	lutron-reset-hog {
+		gpio-hog;
+		gpios = <10 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "LUTRON_RESET";
+	};
+
+	wifi-pwrdn-hog {
+		gpio-hog;
+		gpios = <13 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "WIFI_PWRDN";
+	};
+
+	bt-pwrdn-hog {
+		gpio-hog;
+		gpios = <14 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "BT_PWRDN";
+	};
+
+	kidde-reset-hog {
+		gpio-hog;
+		gpios = <15 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "KIDDE_RESET";
+	};
+
+	wifi-wake-hog {
+		gpio-hog;
+		gpios = <18 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "WIFI_WAKE";
+	};
+
+	kidde-rf-clk-hog {
+		gpio-hog;
+		gpios = <19 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "KIDDE_RF_CLK";
+	};
+
+	bt-wake-hog {
+		gpio-hog;
+		gpios = <22 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "BT_WAKE";
+	};
+
+	wifi-wake2-hog {
+		gpio-hog;
+		gpios = <23 GPIO_ACTIVE_HIGH>;
+		output-high;
+		line-name = "WIFI_WAKE2";
+	};
+};
+
+&gpio2 {
+	/*
+	 * Both driven low by the stock kernel and U-Boot. GPIO2_15 is the
+	 * EVK's FEC power enable (active low); GPIO2_9 (SSP0_DETECT pad) was
+	 * exported to sysfs by stock. Purpose on this board unknown.
+	 */
+	ssp0-detect-hog {
+		gpio-hog;
+		gpios = <9 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "GPIO2_9_STOCK_LOW";
+	};
+
+	evk-fec-pwr-hog {
+		gpio-hog;
+		gpios = <15 GPIO_ACTIVE_HIGH>;
+		output-low;
+		line-name = "GPIO2_15_STOCK_LOW";
+	};
+};
+
+&pinctrl {
+	pinctrl-names = "default";
+	pinctrl-0 = <&hog_pins_wink &hog_pins_wink_pu>;
+
+	/* Bank 1 radio/control GPIOs. Stock PULL1 = 0x0FFFFFFF. */
+	hog_pins_wink: hog@0 {
+		reg = <0>;
+		fsl,pinmux-ids = <
+			MX28_PAD_LCD_D06__GPIO_1_6
+			MX28_PAD_LCD_D08__GPIO_1_8
+			MX28_PAD_LCD_D09__GPIO_1_9
+			MX28_PAD_LCD_D10__GPIO_1_10
+			MX28_PAD_LCD_D11__GPIO_1_11
+			MX28_PAD_LCD_D12__GPIO_1_12
+			MX28_PAD_LCD_D13__GPIO_1_13
+			MX28_PAD_LCD_D14__GPIO_1_14
+			MX28_PAD_LCD_D15__GPIO_1_15
+			MX28_PAD_LCD_D16__GPIO_1_16
+			MX28_PAD_LCD_D17__GPIO_1_17
+			MX28_PAD_LCD_D18__GPIO_1_18
+			MX28_PAD_LCD_D19__GPIO_1_19
+			MX28_PAD_LCD_D20__GPIO_1_20
+			MX28_PAD_LCD_D21__GPIO_1_21
+			MX28_PAD_LCD_D22__GPIO_1_22
+			MX28_PAD_LCD_D23__GPIO_1_23
+			MX28_PAD_SSP0_DETECT__GPIO_2_9
+			MX28_PAD_SSP1_DATA3__GPIO_2_15
+		>;
+		fsl,drive-strength = <MXS_DRIVE_4mA>;
+		fsl,voltage = <MXS_VOLTAGE_HIGH>;
+		fsl,pull-up = <MXS_PULL_ENABLE>;
+	};
+
+	/* Z-Wave reset: stock leaves it an input with the pad pull-up on. */
+	hog_pins_wink_pu: hog-pu@0 {
+		reg = <0>;
+		fsl,pinmux-ids = <
+			MX28_PAD_LCD_D07__GPIO_1_7
+		>;
+		fsl,drive-strength = <MXS_DRIVE_4mA>;
+		fsl,voltage = <MXS_VOLTAGE_HIGH>;
+		fsl,pull-up = <MXS_PULL_ENABLE>;
+	};
+
+	duart_pins_wink: duart-wink@0 {
+		reg = <0>;
+		fsl,pinmux-ids = <
+			MX28_PAD_I2C0_SCL__DUART_RX
+			MX28_PAD_I2C0_SDA__DUART_TX
+		>;
+		fsl,drive-strength = <MXS_DRIVE_8mA>;
+		fsl,voltage = <MXS_VOLTAGE_HIGH>;
+		fsl,pull-up = <MXS_PULL_DISABLE>;
+	};
+
+	auart4_pins_wink: auart4-wink@0 {
+		reg = <0>;
+		fsl,pinmux-ids = <
+			MX28_PAD_SAIF0_BITCLK__AUART4_RX
+			MX28_PAD_SAIF0_SDATA0__AUART4_TX
+			MX28_PAD_SAIF0_MCLK__AUART4_CTS
+			MX28_PAD_SAIF0_LRCLK__AUART4_RTS
+		>;
+		fsl,drive-strength = <MXS_DRIVE_8mA>;
+		fsl,voltage = <MXS_VOLTAGE_HIGH>;
+		fsl,pull-up = <MXS_PULL_DISABLE>;
+	};
+
+	/* Stock muxes CE1N/RDY1 as GPMI too; one NAND chip is fitted. */
+	gpmi_pins_wink: gpmi-nand-wink@0 {
+		reg = <0>;
+		fsl,pinmux-ids = <
+			MX28_PAD_GPMI_CE1N__GPMI_CE1N
+			MX28_PAD_GPMI_RDY1__GPMI_READY1
+		>;
+		fsl,drive-strength = <MXS_DRIVE_4mA>;
+		fsl,voltage = <MXS_VOLTAGE_HIGH>;
+		fsl,pull-up = <MXS_PULL_DISABLE>;
+	};
+
+	pwm1_pins_wink: pwm1-wink@0 {
+		reg = <0>;
+		fsl,pinmux-ids = <
+			MX28_PAD_PWM1__PWM_1
+		>;
+		fsl,drive-strength = <MXS_DRIVE_8mA>;
+		fsl,voltage = <MXS_VOLTAGE_HIGH>;
+		fsl,pull-up = <MXS_PULL_DISABLE>;
+	};
+
+	/* SSP0 4-bit without the card-detect pad (that pad is GPIO2_9). */
+	mmc0_4bit_pins_wink: mmc0-4bit-wink@0 {
+		reg = <0>;
+		fsl,pinmux-ids = <
+			MX28_PAD_SSP0_DATA0__SSP0_D0
+			MX28_PAD_SSP0_DATA1__SSP0_D1
+			MX28_PAD_SSP0_DATA2__SSP0_D2
+			MX28_PAD_SSP0_DATA3__SSP0_D3
+			MX28_PAD_SSP0_CMD__SSP0_CMD
+			MX28_PAD_SSP0_SCK__SSP0_SCK
+		>;
+		fsl,drive-strength = <MXS_DRIVE_8mA>;
+		fsl,voltage = <MXS_VOLTAGE_HIGH>;
+		fsl,pull-up = <MXS_PULL_ENABLE>;
+	};
+
+	spi2_pins_wink: spi2-wink@0 {
+		reg = <0>;
+		fsl,pinmux-ids = <
+			MX28_PAD_SSP0_DATA4__SSP2_D0
+			MX28_PAD_SSP0_DATA5__SSP2_D3
+			MX28_PAD_SSP0_DATA6__SSP2_CMD
+			MX28_PAD_SSP0_DATA7__SSP2_SCK
+		>;
+		fsl,drive-strength = <MXS_DRIVE_8mA>;
+		fsl,voltage = <MXS_VOLTAGE_HIGH>;
+		fsl,pull-up = <MXS_PULL_ENABLE>;
+	};
+};
