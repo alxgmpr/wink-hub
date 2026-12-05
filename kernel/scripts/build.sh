@@ -2,6 +2,7 @@
 # Build the Wink Hub kernel inside the OrbStack VM "wink-build".
 # Run from the Mac:  ~/wink-hub/kernel/scripts/build.sh [extra make targets]
 # Output: ~/wink-hub/kernel/out/{zImage,imx28-wink-hub.dtb,uImage-dtb,config}
+# The test initramfs (out/initramfs.cpio.gz) is embedded if present.
 set -euo pipefail
 REPO=/path/to/wink-hub/kernel
 if [ "$(uname -s)" = Darwin ]; then
@@ -23,6 +24,11 @@ grep -q imx28-wink-hub.dtb "$DTSDIR/Makefile" ||
 cd "$SRC"
 KCONFIG_CONFIG="$OBJ/.config" scripts/kconfig/merge_config.sh -m -O "$OBJ" \
 	arch/arm/configs/mxs_defconfig "$REPO/configs/wink.config" >/dev/null
+# Embed the test initramfs when it has been built (scripts/build-initramfs.sh).
+# Set NO_INITRAMFS=1 for a kernel without it.
+if [ -f "$OUT/initramfs.cpio.gz" ] && [ -z "${NO_INITRAMFS:-}" ]; then
+	scripts/config --file "$OBJ/.config" --set-str INITRAMFS_SOURCE "$OUT/initramfs.cpio.gz"
+fi
 make -s O="$OBJ" olddefconfig
 
 # Report fragment options that did not take

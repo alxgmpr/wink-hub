@@ -1,0 +1,18 @@
+#!/bin/sh
+# Wink Hub test initramfs. RAM only: mounts nothing from NAND.
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /tmp /run
+mount -t devpts devpts /dev/pts
+mount -t tmpfs tmpfs /tmp
+mount -t tmpfs tmpfs /run
+mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
+hostname wink
+echo "wink initramfs: $(uname -r)"
+ip link set lo up
+if ip link show eth0 >/dev/null 2>&1; then
+	ip link set eth0 up
+	udhcpc -i eth0 -b -q -t 5 -s /etc/udhcpc.script
+fi
+exec setsid cttyhack /bin/sh -l
