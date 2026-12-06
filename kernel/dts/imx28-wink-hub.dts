@@ -166,16 +166,16 @@
 			read-only;
 		};
 
+		/* app-kernel and app-rootfs hold this system and are writable; the
+		 * stock u-boot, updater and database partitions stay read-only. */
 		partition@2b00000 {
 			label = "app-kernel";
 			reg = <0x02b00000 0x00800000>;
-			read-only;
 		};
 
 		partition@3300000 {
 			label = "app-rootfs";
 			reg = <0x03300000 0x04d00000>;
-			read-only;
 		};
 	};
 };

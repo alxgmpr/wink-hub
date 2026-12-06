@@ -11,5 +11,5 @@ OBJ=$HOME/build/br
 mkdir -p "$OBJ" "$REPO/out"
 make -s -C "$BR" O="$OBJ" BR2_DEFCONFIG="$REPO/buildroot/wink_defconfig" defconfig
 make -C "$BR" O="$OBJ" "$@"
-cp "$OBJ/images/rootfs.squashfs" "$REPO/out/rootfs.squashfs"
-ls -l "$REPO/out/rootfs.squashfs"
+cp "$OBJ/images/rootfs.squashfs" "$OBJ/images/rootfs.ubi" "$REPO/out/"
+ls -l "$REPO/out/rootfs.squashfs" "$REPO/out/rootfs.ubi"

@@ -13,7 +13,7 @@ BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_MDEV=y
 BR2_SYSTEM_DHCP="eth0"
 BR2_TARGET_GENERIC_GETTY_PORT="ttyAMA0"
 BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
-BR2_ROOTFS_OVERLAY="/path/to/wink-hub/kernel/buildroot/overlay /path/to/wink-hub/kernel/blobs"
+BR2_ROOTFS_OVERLAY="/path/to/wink-hub/kernel/buildroot/overlay /path/to/wink-hub/kernel/blobs /path/to/wink-hub/kernel/out/modules-nand"
 BR2_ROOTFS_POST_BUILD_SCRIPT="/path/to/wink-hub/kernel/buildroot/post-build.sh"
 BR2_PACKAGE_LINUX_FIRMWARE=y
 BR2_PACKAGE_LINUX_FIRMWARE_BRCM_BCM43XX=y
@@ -41,3 +41,12 @@ BR2_PACKAGE_STRACE=y
 BR2_TARGET_ROOTFS_SQUASHFS=y
 BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
 # BR2_TARGET_ROOTFS_TAR is not set
+# NAND install image for app-rootfs (mtd5), geometry matched to the stock UBI:
+# 128 KiB PEB, 2 KiB page, no subpages, LEB 126976, volume "rootfs" (autoresize)
+BR2_TARGET_ROOTFS_UBI=y
+BR2_TARGET_ROOTFS_UBI_PEBSIZE=0x20000
+BR2_TARGET_ROOTFS_UBI_SUBSIZE=2048
+BR2_TARGET_ROOTFS_UBIFS=y
+BR2_TARGET_ROOTFS_UBIFS_LEBSIZE=0x1f000
+BR2_TARGET_ROOTFS_UBIFS_MINIOSIZE=0x800
+BR2_TARGET_ROOTFS_UBIFS_MAXLEBCNT=640
