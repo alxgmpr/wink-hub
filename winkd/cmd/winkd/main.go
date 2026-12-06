@@ -238,16 +238,25 @@ func runBTProxy(listen string, dev int) {
 	if err != nil {
 		log.Fatal(err)
 	}
+	btmac, err := sc.Addr()
+	if err != nil {
+		log.Fatal(err)
+	}
+	// HA keys the ESPHome device on its MAC: use eth0's (set in the DT).
+	mac := btmac
+	if ifc, err := net.InterfaceByName("eth0"); err == nil && len(ifc.HardwareAddr) == 6 {
+		mac = strings.ToUpper(ifc.HardwareAddr.String())
+	}
 	srv := &espapi.Server{
-		Info: espapi.Info{Name: "wink-hub", FriendlyName: "Wink Hub", MAC: "02:21:CC:xx:xx:xx",
-			BTMAC: "00:21:CC:xx:xx:xx", Model: "Wink Hub v1 (BCM4334)", Manufacturer: "Wink", Version: version},
+		Info: espapi.Info{Name: "wink-hub", FriendlyName: "Wink Hub", MAC: mac,
+			BTMAC: btmac, Model: "Wink Hub v1 (BCM4334)", Manufacturer: "Wink", Version: version},
 		Scanner: sc, Log: log.Printf,
 	}
 	l, err := net.Listen("tcp", listen)
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("btproxy: ESPHome API on %s, scanning on hci%d", listen, dev)
+	log.Printf("btproxy: ESPHome API on %s, scanning on hci%d (%s), mac %s", listen, dev, btmac, mac)
 	go func() { log.Fatal(srv.Serve(l)) }()
 
 	// Batch reports like ESPHome does: flush every 100 ms or at 16 entries.

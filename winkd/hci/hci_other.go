@@ -17,4 +17,5 @@ func Open(int) (*Scanner, error)        { return nil, errors.New("hci: linux onl
 func (*Scanner) Run(func(Report)) error { return errors.New("hci: linux only") }
 func (*Scanner) SetActive(bool) error   { return errors.New("hci: linux only") }
 func (*Scanner) Active() bool           { return false }
+func (*Scanner) Addr() (string, error)  { return "", errors.New("hci: linux only") }
 func (*Scanner) Close() error           { return nil }

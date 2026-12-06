@@ -19,6 +19,7 @@ const (
 	solHCI         = 0
 	hciFilter      = 2
 	hciDevUp       = 0x400448C9 // _IOW('H', 201, int)
+	hciGetDevInfo  = 0x800448D3 // _IOR('H', 211, int)
 	pktCommand     = 0x01
 	pktEvent       = 0x04
 	evtCmdComplete = 0x0E
@@ -41,6 +42,7 @@ type Report struct {
 
 type Scanner struct {
 	fd     int
+	dev    int
 	mu     sync.Mutex
 	active bool
 	cmd    chan []byte // command complete/status events
@@ -73,7 +75,20 @@ func Open(dev int) (*Scanner, error) {
 		syscall.Close(fd)
 		return nil, fmt.Errorf("HCI_FILTER: %v", e)
 	}
-	return &Scanner{fd: fd, cmd: make(chan []byte, 8)}, nil
+	return &Scanner{fd: fd, dev: dev, cmd: make(chan []byte, 8)}, nil
+}
+
+// Addr returns the controller's public address, e.g. "00:21:CC:xx:xx:xx".
+func (s *Scanner) Addr() (string, error) {
+	// struct hci_dev_info starts with u16 dev_id, char name[8], bdaddr_t bdaddr
+	// (little endian); the rest is not needed but must fit.
+	var di [128]byte
+	binary.LittleEndian.PutUint16(di[0:], uint16(s.dev))
+	if _, _, e := syscall.Syscall(syscall.SYS_IOCTL, uintptr(s.fd), hciGetDevInfo, uintptr(unsafe.Pointer(&di[0]))); e != 0 {
+		return "", fmt.Errorf("HCIGETDEVINFO hci%d: %v", s.dev, e)
+	}
+	a := di[10:16]
+	return fmt.Sprintf("%02X:%02X:%02X:%02X:%02X:%02X", a[5], a[4], a[3], a[2], a[1], a[0]), nil
 }
 
 func (s *Scanner) command(op uint16, params []byte) error {
