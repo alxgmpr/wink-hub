@@ -183,6 +183,10 @@ func num(a map[string]any, k string) (int64, bool) {
 	return 0, false
 }
 
+// statusUnsupported is the AddressDeviceResponse/DevicePresentResponse status
+// for a device class that matches no supported DeviceInfo row.
+const statusUnsupported = 12
+
 // Pair enters addressing mode, waits for one device to report itself (the
 // user holds a Pico button), addresses it, and leaves addressing mode.
 func (c *Core) Pair(timeout time.Duration, status func(string)) (serial int64, err error) {
@@ -198,8 +202,12 @@ func (c *Core) Pair(timeout time.Duration, status func(string)) (serial int64, e
 		c.pairing = false
 		c.mu.Unlock()
 	}()
+	// This lutron-core reports the held device as DevicePresentResponse;
+	// ReportDeviceOOB is the out-of-band variant.
 	oob := c.wait("ReportDeviceOOB")
 	defer c.unwait("ReportDeviceOOB", oob)
+	present := c.wait("DevicePresentResponse")
+	defer c.unwait("DevicePresentResponse", present)
 	r, err := c.Request("RequestEnterAddressingMode", nil, "AddressingModeResponse", 20*time.Second)
 	if err != nil {
 		return 0, err
@@ -212,6 +220,7 @@ func (c *Core) Pair(timeout time.Duration, status func(string)) (serial int64, e
 	var dev map[string]any
 	select {
 	case dev = <-oob:
+	case dev = <-present:
 	case <-time.After(timeout):
 		return 0, errors.New("no device reported itself")
 	}
@@ -229,6 +238,9 @@ func (c *Core) Pair(timeout time.Duration, status func(string)) (serial int64, e
 		return 0, err
 	}
 	if st, _ := num(r, "Status"); st != 0 {
+		if st == statusUnsupported {
+			return 0, fmt.Errorf("device %d has class 0x%08X, which lutron-core's catalogue lacks (add it to catalog-extra.sql)", serial, class)
+		}
 		return 0, fmt.Errorf("address device %d: status %d (%v)", serial, st, r)
 	}
 	return serial, nil

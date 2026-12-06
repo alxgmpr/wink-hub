@@ -6,6 +6,8 @@ case "$1" in
 start)
 	printf "Starting lutron-core: "
 	[ -f "$DB" ] || { mkdir -p /var/lib/lutron && cp /opt/lutron/lutron-db.sqlite "$DB"; }
+	# add device classes the stock catalogue lacks (idempotent)
+	sqlite3 "$DB" < /opt/lutron/catalog-extra.sql || echo "lutron catalogue extras failed" >&2
 	/opt/lutron/lutron-core.sh && echo OK || echo FAIL
 	;;
 stop)
