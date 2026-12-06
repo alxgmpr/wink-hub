@@ -9,6 +9,7 @@ import (
 	"hash/fnv"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -223,18 +224,50 @@ func (s *Server) handle(nc net.Conn) {
 		s.dropBLE(c)
 		s.Log("api: client %s disconnected", addr)
 	}()
+	// Home Assistant only pings when the device goes quiet, and adverts keep
+	// this one busy, so (like ESPHome) the device pings a silent client and
+	// drops it if even that gets no answer.
+	nc.SetReadDeadline(time.Time{})
+	var lastRx atomic.Int64
+	lastRx.Store(time.Now().UnixNano())
+	done := make(chan struct{})
+	defer close(done)
+	go func() {
+		t := time.NewTicker(clientIdlePing / 2)
+		defer t.Stop()
+		for {
+			select {
+			case <-done:
+				return
+			case <-t.C:
+			}
+			switch idle := time.Since(time.Unix(0, lastRx.Load())); {
+			case idle > clientTimeout:
+				s.Log("api: %s: no answer for %v; dropping", addr, idle.Round(time.Second))
+				nc.Close()
+				return
+			case idle > clientIdlePing:
+				c.send(msgPingRequest, nil)
+			}
+		}
+	}()
 	for {
-		nc.SetReadDeadline(time.Now().Add(3 * time.Minute)) // HA pings every ~20 s
 		typ, p, err := c.f.read()
 		if err != nil {
 			return
 		}
+		lastRx.Store(time.Now().UnixNano())
 		if err := s.dispatch(c, typ, p); err != nil {
 			s.Log("api: %s: %v", addr, err)
 			return
 		}
 	}
 }
+
+const (
+	clientIdlePing = 60 * time.Second  // ping a client silent this long
+	clientTimeout  = 150 * time.Second // drop one silent this long
+)
 
 func macNoColons(mac string) string {
 	out := make([]byte, 0, 12)
@@ -268,6 +301,8 @@ func (s *Server) dispatch(c *conn, typ int, p []byte) error {
 		return fmt.Errorf("client requested disconnect")
 	case msgPingRequest:
 		return c.send(msgPingResponse, nil)
+	case msgPingResponse:
+		return nil
 	case msgDeviceInfoRequest:
 		var r pbuf
 		r = r.str(2, s.Info.Name).str(3, s.Info.MAC).str(4, s.Info.Version).
