@@ -6,11 +6,17 @@
 set -euo pipefail
 REPO=/path/to/wink-hub/kernel
 if [ "$(uname -s)" = Darwin ]; then
-	exec orb -m wink-build bash "$REPO/scripts/build.sh" "$@"
+	exec orb -m wink-build env KVER="${KVER:-6.18}" NO_INITRAMFS="${NO_INITRAMFS:-}" \
+		bash "$REPO/scripts/build.sh" "$@"
 fi
 
-SRC=$HOME/src/linux
-OBJ=$HOME/build/wink
+# KVER=6.18 (default, LTS, ~/src/linux) or KVER=7.3 (~/src/linux-7.3)
+KVER=${KVER:-6.18}
+case "$KVER" in
+6.18) SRC=$HOME/src/linux; OBJ=$HOME/build/wink ;;
+7.3) SRC=$HOME/src/linux-7.3; OBJ=$HOME/build/wink-7.3 ;;
+*) echo "unknown KVER=$KVER" >&2; exit 1 ;;
+esac
 OUT=$REPO/out
 DTSDIR=$SRC/arch/arm/boot/dts/nxp/mxs
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabi-
@@ -24,10 +30,17 @@ grep -q imx28-wink-hub.dtb "$DTSDIR/Makefile" ||
 cd "$SRC"
 KCONFIG_CONFIG="$OBJ/.config" scripts/kconfig/merge_config.sh -m -O "$OBJ" \
 	arch/arm/configs/mxs_defconfig "$REPO/configs/wink.config" >/dev/null
-# Embed the test initramfs when it has been built (scripts/build-initramfs.sh).
-# Set NO_INITRAMFS=1 for a kernel without it.
-if [ -f "$OUT/initramfs.cpio.gz" ] && [ -z "${NO_INITRAMFS:-}" ]; then
-	scripts/config --file "$OBJ/.config" --set-str INITRAMFS_SOURCE "$OUT/initramfs.cpio.gz"
+# Embed a rootfs as initramfs: the Buildroot one (scripts/build-rootfs.sh) if
+# built, else the busybox one (scripts/build-initramfs.sh). NO_INITRAMFS=1: none.
+INITRD=""
+for f in "$OUT/rootfs.cpio.gz" "$OUT/initramfs.cpio.gz"; do
+	[ -f "$f" ] && { INITRD=$f; break; }
+done
+if [ -n "$INITRD" ] && [ -z "${NO_INITRAMFS:-}" ]; then
+	echo "initramfs: $INITRD"
+	scripts/config --file "$OBJ/.config" --set-str INITRAMFS_SOURCE "$INITRD"
+else
+	scripts/config --file "$OBJ/.config" --set-str INITRAMFS_SOURCE ""
 fi
 make -s O="$OBJ" olddefconfig
 
@@ -50,4 +63,5 @@ cp "$OBJ/.config" "$OUT/config"
 cat "$OUT/zImage" "$OUT/imx28-wink-hub.dtb" > "$OUT/zImage-dtb"
 mkimage -A arm -O linux -T kernel -C none -a 0x40008000 -e 0x40008000 \
 	-n "Linux-$(make -s O="$OBJ" kernelrelease)" -d "$OUT/zImage-dtb" "$OUT/uImage-dtb" >/dev/null
+cp "$OUT/uImage-dtb" "$OUT/uImage-dtb-$KVER"
 ls -l "$OUT"

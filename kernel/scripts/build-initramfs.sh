@@ -26,6 +26,8 @@ rm -rf "$ROOT"; mkdir -p "$ROOT"/{bin,sbin,etc,proc,sys,dev,tmp,run,root,usr/bin
 make -s CONFIG_PREFIX="$ROOT" install >/dev/null
 install -m 755 "$REPO/initramfs/init" "$ROOT/init"
 install -m 755 "$REPO/initramfs/udhcpc.script" "$ROOT/etc/udhcpc.script"
+# Local blobs (firmware from the stock rootfs), if staged
+if [ -d "$REPO/blobs/lib/firmware" ]; then mkdir -p "$ROOT/lib"; cp -r "$REPO/blobs/lib/firmware" "$ROOT/lib/"; fi
 echo 'root::0:0:root:/root:/bin/sh' > "$ROOT/etc/passwd"
 echo 'root:x:0:' > "$ROOT/etc/group"
 cd "$ROOT"

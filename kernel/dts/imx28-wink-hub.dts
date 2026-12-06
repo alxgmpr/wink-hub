@@ -6,10 +6,10 @@
 // board file's pin table (decoded from mtd4) and from PINCTRL registers read
 // on the running stock system on 2026-12-05. See ../docs/stock-pinmux.md.
 //
-// DRAFT. Not yet booted.
 
 /dts-v1/;
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/leds/common.h>
 #include "imx28.dtsi"
 
 / {
@@ -26,34 +26,45 @@
 		stdout-path = &duart;
 	};
 
+	/* WL_REG_ON is "WiFi PWRDN" (GPIO1_13); low holds the BCM4334 WLAN core off. */
+	wifi_pwrseq: wifi-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		reset-gpios = <&gpio1 13 GPIO_ACTIVE_LOW>;
+		post-power-on-delay-ms = <100>;
+	};
+
 	memory@40000000 {
 		device_type = "memory";
 		reg = <0x40000000 0x04000000>;
 	};
 
-	leds {
-		/*
-		 * Stock names led-pwm0/1/2 on pads PWM0, PWM1, PWM3.
-		 * Colours and polarity not yet checked.
-		 */
-		compatible = "pwm-leds";
+	/*
+	 * One RGB status LED behind the top window. Stock names led-pwm0/1/2.
+	 * Mapped on the bench 2026-12-05: PWM0 red, PWM1 green, PWM3 blue,
+	 * active high.
+	 */
+	led-controller {
+		compatible = "pwm-leds-multicolor";
 
-		led-0 {
-			label = "wink:pwm0";
-			pwms = <&pwm 0 5000000 0>;
+		multi-led {
+			color = <LED_COLOR_ID_RGB>;
+			function = LED_FUNCTION_STATUS;
 			max-brightness = <255>;
-		};
 
-		led-1 {
-			label = "wink:pwm1";
-			pwms = <&pwm 1 5000000 0>;
-			max-brightness = <255>;
-		};
+			led-red {
+				pwms = <&pwm 0 5000000 0>;
+				color = <LED_COLOR_ID_RED>;
+			};
 
-		led-2 {
-			label = "wink:pwm3";
-			pwms = <&pwm 3 5000000 0>;
-			max-brightness = <255>;
+			led-green {
+				pwms = <&pwm 1 5000000 0>;
+				color = <LED_COLOR_ID_GREEN>;
+			};
+
+			led-blue {
+				pwms = <&pwm 3 5000000 0>;
+				color = <LED_COLOR_ID_BLUE>;
+			};
 		};
 	};
 };
@@ -65,15 +76,28 @@
 	status = "okay";
 };
 
-/* Bluetooth. Full 4-wire UART. */
+/*
+ * Bluetooth: BCM4334B0 (Wi-Fi/BT combo, SEMCO module), H4 with RTS/CTS.
+ * Stock ran it at 4 Mbaud; mxs-auart tops out at 24 MHz * 32 / 236 =
+ * 3.25 Mbaud, so 3 Mbaud. Patch: brcm/BCM4334B0.hcd (from the stock rootfs).
+ * BT_WAKE (GPIO1_22) stays hogged high (always awake, as stock), so no LPM.
+ */
 &auart0 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&auart0_pins_a>;
 	uart-has-rtscts;
 	status = "okay";
+
+	bluetooth {
+		compatible = "brcm,bcm4334-bt";
+		max-speed = <3000000>;
+		shutdown-gpios = <&gpio1 14 GPIO_ACTIVE_HIGH>;	/* "BT PWRDN" = BT_REG_ON */
+		/* Unit's assigned address from U-Boot env bd_addr (00:21:CC:xx:xx:xx) */
+		local-bd-address = [00 00 00 00 00 00];
+	};
 };
 
-/* Z-Wave. */
+/* Z-Wave, Serial API, 115200 8N1. */
 &auart1 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&auart1_2pins_a>;
@@ -87,7 +111,7 @@
 	status = "okay";
 };
 
-/* Kidde. SSP2_MISO/SS0 pads. */
+/* Kidde PIC, 9600 8N1 (from stock kiddetest). SSP2_MISO/SS0 pads. */
 &auart3 {
 	pinctrl-names = "default";
 	pinctrl-0 = <&auart3_2pins_a>;
@@ -163,11 +187,13 @@
 /*
  * FEC0, RMII to LAN8742A at MDIO address 0. The i.MX drives the 50 MHz
  * REF_CLK out of ENET_CLK ("enet_out" clock in imx28.dtsi). The PHY has no
- * crystal. No MAC address is stored (U-Boot env has 00:04:00:00:00:00), so
- * the kernel picks a random one until one is assigned here.
+ * crystal. No Ethernet MAC was ever assigned (U-Boot env has the placeholder
+ * 00:04:00:00:00:00). Use the unit's Bluetooth address (bd_addr
+ * 00:21:CC:xx:xx:xx) with the locally-administered bit set.
  */
 &mac0 {
 	phy-mode = "rmii";
+	local-mac-address = [02 00 00 00 00 00];
 	pinctrl-names = "default";
 	pinctrl-0 = <&mac0_pins_a>;
 	phy-handle = <&ethphy0>;
@@ -202,17 +228,26 @@
 };
 
 /*
- * Wi-Fi, Broadcom SDIO, 4-bit on SSP0. Stock driver is out-of-tree dhd.ko.
- * Chip not identified yet. Disabled until Ethernet works.
+ * Wi-Fi: BCM4334 on SDIO, 4-bit, SSP0. Stock used out-of-tree dhd.ko;
+ * mainline brcmfmac with brcm/brcmfmac4334-sdio.bin (linux-firmware) and the
+ * stock board nvram as brcm/brcmfmac4334-sdio.wink,hub-v1.txt.
  */
 &ssp0 {
 	compatible = "fsl,imx28-mmc";
+	#address-cells = <1>;
+	#size-cells = <0>;
 	pinctrl-names = "default";
 	pinctrl-0 = <&mmc0_4bit_pins_wink &mmc0_sck_cfg>;
 	bus-width = <4>;
 	non-removable;
-	cap-sdio-irq;
-	status = "disabled";
+	keep-power-in-suspend;
+	mmc-pwrseq = <&wifi_pwrseq>;
+	status = "okay";
+
+	wifi@1 {
+		compatible = "brcm,bcm4329-fmac";
+		reg = <1>;
+	};
 };
 
 /*
@@ -238,8 +273,8 @@
 		"LUTRON_RESET",		/* 1_10 stock: out high */
 		"ETH_PHY_RESET",	/* 1_11 mdio reset-gpios */
 		"ZIGBEE_INT",		/* 1_12 stock: input */
-		"WIFI_PWRDN",		/* 1_13 stock: out high */
-		"BT_PWRDN",		/* 1_14 stock: out high */
+		"WIFI_PWRDN",		/* 1_13 WL_REG_ON, wifi_pwrseq */
+		"BT_PWRDN",		/* 1_14 BT_REG_ON, hci_bcm shutdown */
 		"KIDDE_RESET",		/* 1_15 stock: out high */
 		"KIDDE_DATA",		/* 1_16 stock: input */
 		"ETH_INT",		/* 1_17 stock: input */
@@ -284,19 +319,7 @@
 		line-name = "LUTRON_RESET";
 	};
 
-	wifi-pwrdn-hog {
-		gpio-hog;
-		gpios = <13 GPIO_ACTIVE_HIGH>;
-		output-high;
-		line-name = "WIFI_PWRDN";
-	};
 
-	bt-pwrdn-hog {
-		gpio-hog;
-		gpios = <14 GPIO_ACTIVE_HIGH>;
-		output-high;
-		line-name = "BT_PWRDN";
-	};
 
 	kidde-reset-hog {
 		gpio-hog;

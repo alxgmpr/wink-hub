@@ -1,0 +1,14 @@
+#!/bin/sh
+# Status LED: blue once boot has finished (stock "hub active" colour).
+LED=/sys/class/leds/rgb:status
+case "$1" in
+start)
+	[ -d "$LED" ] || exit 0
+	echo "0 0 255" > "$LED/multi_intensity"
+	echo 64 > "$LED/brightness"
+	;;
+stop)
+	[ -d "$LED" ] && echo 0 > "$LED/brightness"
+	;;
+esac
+exit 0
