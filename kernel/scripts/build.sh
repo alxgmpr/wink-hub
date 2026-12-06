@@ -28,6 +28,8 @@ OUT=$REPO/out
 if [ -n "${NAND:-}" ]; then OBJ=$OBJ-nand; NO_INITRAMFS=1; fi
 DTSDIR=$SRC/arch/arm/boot/dts/nxp/mxs
 export ARCH=arm CROSS_COMPILE=arm-linux-gnueabi-
+# Release is "6.18.x-wink": no git "-dirty"/"+" suffix from the scratch tree
+export LOCALVERSION=
 mkdir -p "$OBJ" "$OUT"
 
 # Board DTS into the tree (the tree is a scratch clone; the repo is the source of truth)
