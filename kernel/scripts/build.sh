@@ -30,12 +30,10 @@ grep -q imx28-wink-hub.dtb "$DTSDIR/Makefile" ||
 cd "$SRC"
 KCONFIG_CONFIG="$OBJ/.config" scripts/kconfig/merge_config.sh -m -O "$OBJ" \
 	arch/arm/configs/mxs_defconfig "$REPO/configs/wink.config" >/dev/null
-# Embed a rootfs as initramfs: the Buildroot one (scripts/build-rootfs.sh) if
-# built, else the busybox one (scripts/build-initramfs.sh). NO_INITRAMFS=1: none.
+# Embed the busybox initramfs (scripts/build-initramfs.sh); it carries the
+# Buildroot squashfs when one was built. NO_INITRAMFS=1: none.
 INITRD=""
-for f in "$OUT/rootfs.cpio.gz" "$OUT/initramfs.cpio.gz"; do
-	[ -f "$f" ] && { INITRD=$f; break; }
-done
+[ -f "$OUT/initramfs.cpio.gz" ] && INITRD=$OUT/initramfs.cpio.gz
 if [ -n "$INITRD" ] && [ -z "${NO_INITRAMFS:-}" ]; then
 	echo "initramfs: $INITRD"
 	scripts/config --file "$OBJ/.config" --set-str INITRAMFS_SOURCE "$INITRD"

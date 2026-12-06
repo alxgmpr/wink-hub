@@ -1,5 +1,6 @@
 # Wink Hub v1 test/relay rootfs. Kernel is built separately (scripts/build.sh);
-# this produces rootfs.cpio.gz, which build.sh embeds as the initramfs.
+# this produces rootfs.squashfs, which the busybox initramfs (initramfs/init)
+# mounts read-only with a tmpfs overlay. 64 MB RAM cannot hold it unpacked.
 BR2_arm=y
 BR2_arm926t=y
 BR2_ARM_EABI=y
@@ -37,6 +38,6 @@ BR2_PACKAGE_ETHTOOL=y
 BR2_PACKAGE_IPERF3=y
 BR2_PACKAGE_TCPDUMP=y
 BR2_PACKAGE_STRACE=y
-BR2_TARGET_ROOTFS_CPIO=y
-BR2_TARGET_ROOTFS_CPIO_GZIP=y
+BR2_TARGET_ROOTFS_SQUASHFS=y
+BR2_TARGET_ROOTFS_SQUASHFS4_XZ=y
 # BR2_TARGET_ROOTFS_TAR is not set

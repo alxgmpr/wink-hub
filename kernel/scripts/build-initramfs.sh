@@ -1,6 +1,7 @@
 #!/bin/bash
 # Build a static busybox and the test initramfs (cpio.gz) inside the VM.
-# Output: ~/wink-hub/kernel/out/initramfs.cpio.gz (also used by build.sh if present)
+# Output: ~/wink-hub/kernel/out/initramfs.cpio.gz (embedded by build.sh).
+# Includes out/rootfs.squashfs if built; /init then switches to it.
 set -euo pipefail
 REPO=/path/to/wink-hub/kernel
 if [ "$(uname -s)" = Darwin ]; then
@@ -26,6 +27,8 @@ rm -rf "$ROOT"; mkdir -p "$ROOT"/{bin,sbin,etc,proc,sys,dev,tmp,run,root,usr/bin
 make -s CONFIG_PREFIX="$ROOT" install >/dev/null
 install -m 755 "$REPO/initramfs/init" "$ROOT/init"
 install -m 755 "$REPO/initramfs/udhcpc.script" "$ROOT/etc/udhcpc.script"
+# Buildroot rootfs (scripts/build-rootfs.sh): /init mounts it if present
+[ -f "$REPO/out/rootfs.squashfs" ] && install -m 644 "$REPO/out/rootfs.squashfs" "$ROOT/rootfs.squashfs"
 # Local blobs (firmware from the stock rootfs), if staged
 if [ -d "$REPO/blobs/lib/firmware" ]; then mkdir -p "$ROOT/lib"; cp -r "$REPO/blobs/lib/firmware" "$ROOT/lib/"; fi
 echo 'root::0:0:root:/root:/bin/sh' > "$ROOT/etc/passwd"

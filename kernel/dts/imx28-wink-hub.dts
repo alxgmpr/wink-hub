@@ -22,7 +22,7 @@
 		 * so U-Boot's bootargs (ubi.mtd=5, init=/bin/sh) are ignored and
 		 * the first boots run from the built-in initramfs.
 		 */
-		bootargs = "console=ttyAMA0,115200 earlycon";
+		bootargs = "console=ttyAMA0,115200 earlycon panic=10";
 		stdout-path = &duart;
 	};
 

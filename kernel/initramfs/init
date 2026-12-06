@@ -1,13 +1,31 @@
 #!/bin/sh
-# Wink Hub test initramfs. RAM only: mounts nothing from NAND.
+# Wink Hub initramfs. RAM only: mounts nothing from NAND.
+# If /rootfs.squashfs is present (Buildroot), mount it read-only with a tmpfs
+# overlay and switch to it. Otherwise stay in this busybox shell.
 mount -t proc proc /proc
 mount -t sysfs sysfs /sys
 mount -t devtmpfs devtmpfs /dev 2>/dev/null
+
+if [ -f /rootfs.squashfs ]; then
+	mkdir -p /ro /rw /newroot
+	if mount -t squashfs -o loop,ro /rootfs.squashfs /ro &&
+	   mount -t tmpfs -o size=8m tmpfs /rw &&
+	   mkdir -p /rw/upper /rw/work &&
+	   mount -t overlay overlay -o lowerdir=/ro,upperdir=/rw/upper,workdir=/rw/work /newroot; then
+		mkdir -p /newroot/ro /newroot/rw
+		mount --move /ro /newroot/ro
+		mount --move /rw /newroot/rw
+		mount --move /dev /newroot/dev
+		umount /proc /sys
+		exec switch_root /newroot /sbin/init
+	fi
+	echo "wink initramfs: squashfs root failed, staying in initramfs"
+fi
+
 mkdir -p /dev/pts /tmp /run
 mount -t devpts devpts /dev/pts
 mount -t tmpfs tmpfs /tmp
 mount -t tmpfs tmpfs /run
-mount -t debugfs debugfs /sys/kernel/debug 2>/dev/null
 hostname wink
 echo "wink initramfs: $(uname -r)"
 ip link set lo up

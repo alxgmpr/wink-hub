@@ -1,5 +1,5 @@
 #!/bin/bash
-# Build the Buildroot rootfs inside the VM. Output: ~/wink-hub/kernel/out/rootfs.cpio.gz
+# Build the Buildroot rootfs inside the VM. Output: ~/wink-hub/kernel/out/rootfs.squashfs
 # The first build takes a while (toolchain). Usage: build-rootfs.sh [buildroot make args]
 set -euo pipefail
 REPO=/path/to/wink-hub/kernel
@@ -11,5 +11,5 @@ OBJ=$HOME/build/br
 mkdir -p "$OBJ" "$REPO/out"
 make -s -C "$BR" O="$OBJ" BR2_DEFCONFIG="$REPO/buildroot/wink_defconfig" defconfig
 make -C "$BR" O="$OBJ" "$@"
-cp "$OBJ/images/rootfs.cpio.gz" "$REPO/out/rootfs.cpio.gz"
-ls -l "$REPO/out/rootfs.cpio.gz"
+cp "$OBJ/images/rootfs.squashfs" "$REPO/out/rootfs.squashfs"
+ls -l "$REPO/out/rootfs.squashfs"
