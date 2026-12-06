@@ -3,6 +3,7 @@
 //	winkd zigbee [-tty /dev/ttyAPP4]            run the EM357 as a Zigbee router
 //	winkd zigbee-commission -pan .. -extpan .. -channel .. -tc ..   (network key hex on stdin)
 //	winkd zigbee-info                           print what the NCP holds (no key material)
+//	winkd btproxy [-listen :6053] [-hci 0]      ESPHome-API Bluetooth proxy for Home Assistant
 package main
 
 import (
@@ -12,6 +13,7 @@ import (
 	"fmt"
 	"log"
 	"log/syslog"
+	"net"
 	"os"
 	"os/signal"
 	"strconv"
@@ -20,12 +22,14 @@ import (
 	"time"
 
 	"winkhub/winkd/ash"
+	"winkhub/winkd/espapi"
 	"winkhub/winkd/ezsp"
+	"winkhub/winkd/hci"
 	"winkhub/winkd/zigbee"
 )
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: winkd zigbee|zigbee-commission|zigbee-info [flags]")
+	fmt.Fprintln(os.Stderr, "usage: winkd zigbee|zigbee-commission|zigbee-info|btproxy [flags]")
 	os.Exit(2)
 }
 
@@ -51,6 +55,12 @@ func main() {
 		fs.Parse(args)
 		setupLog(false, "")
 		commission(*tty, *pan, *ext, *ch, *tc, *txp)
+	case "btproxy":
+		listen := fs.String("listen", ":6053", "ESPHome API listen address")
+		dev := fs.Int("hci", 0, "HCI device index")
+		fs.Parse(args)
+		setupLog(*useSyslog, "winkd-btproxy")
+		runBTProxy(*listen, *dev)
 	case "zigbee-info":
 		fs.Parse(args)
 		setupLog(false, "")
@@ -219,4 +229,50 @@ func info(tty string) {
 	}
 	fmt.Printf("eui64 %x node 0x%04x type %d channel %d pan 0x%04x extpan %x txpower %d\n",
 		e, uint16(id[0])|uint16(id[1])<<8, p[1], n.Channel, n.PAN, ep, n.TxPower)
+}
+
+const version = "2026.12.0"
+
+func runBTProxy(listen string, dev int) {
+	sc, err := hci.Open(dev)
+	if err != nil {
+		log.Fatal(err)
+	}
+	srv := &espapi.Server{
+		Info: espapi.Info{Name: "wink-hub", FriendlyName: "Wink Hub", MAC: "02:21:CC:xx:xx:xx",
+			BTMAC: "00:21:CC:xx:xx:xx", Model: "Wink Hub v1 (BCM4334)", Manufacturer: "Wink", Version: version},
+		Scanner: sc, Log: log.Printf,
+	}
+	l, err := net.Listen("tcp", listen)
+	if err != nil {
+		log.Fatal(err)
+	}
+	log.Printf("btproxy: ESPHome API on %s, scanning on hci%d", listen, dev)
+	go func() { log.Fatal(srv.Serve(l)) }()
+
+	// Batch reports like ESPHome does: flush every 100 ms or at 16 entries.
+	reports := make(chan hci.Report, 256)
+	go func() {
+		var batch []espapi.Advertisement
+		t := time.NewTicker(100 * time.Millisecond)
+		for {
+			select {
+			case r := <-reports:
+				batch = append(batch, espapi.Advertisement{Address: r.Addr, AddressType: uint32(r.AddrType & 1), RSSI: r.RSSI, Data: r.Data})
+				if len(batch) < 16 {
+					continue
+				}
+			case <-t.C:
+			}
+			srv.Publish(batch)
+			batch = batch[:0]
+		}
+	}()
+	err = sc.Run(func(r hci.Report) {
+		select {
+		case reports <- r:
+		default:
+		}
+	})
+	log.Fatalf("btproxy: scanner stopped: %v", err)
 }
