@@ -8,16 +8,11 @@
 #   ttyAPP3 Kidde   PIC16F883 + CC110L, 9600 8N1 ("I" <sysid> CR -> "I:AA")
 # ttyAPP0 is the Bluetooth HCI (owned by the kernel, not exposed here).
 # ttyAPP4 (Zigbee) is owned by winkd, which runs the EM357 as a router.
+# ttyAPP2 (Lutron) is owned by lutron-core (S62lutron-core).
 
 connection: &zwave
   accepter: tcp,6639
   connector: serialdev,/dev/ttyAPP1,115200n81,local
-  options:
-    kickolduser: true
-
-connection: &lutron
-  accepter: tcp,6640
-  connector: serialdev,/dev/ttyAPP2,115200n81,local
   options:
     kickolduser: true
 

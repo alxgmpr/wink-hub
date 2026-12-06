@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stock Wink 4.3.60 lutron-core (proprietary, from blobs/opt/lutron) driving the
+# Lutron Clear Connect coprocessor on ttyAPP2. Clients: lutron-core-client -s /tmp/lutron-core.sock
+DB=/var/lib/lutron/lutron-db.sqlite
+case "$1" in
+start)
+	printf "Starting lutron-core: "
+	[ -f "$DB" ] || { mkdir -p /var/lib/lutron && cp /opt/lutron/lutron-db.sqlite "$DB"; }
+	/opt/lutron/lutron-core.sh && echo OK || echo FAIL
+	;;
+stop)
+	printf "Stopping lutron-core: "
+	[ -f /var/run/lutron-core.pid ] && kill "$(cat /var/run/lutron-core.pid)" 2>/dev/null
+	rm -f /var/run/lutron-core.pid; echo OK
+	;;
+restart) "$0" stop; sleep 1; "$0" start ;;
+*) echo "usage: $0 {start|stop|restart}"; exit 1 ;;
+esac
