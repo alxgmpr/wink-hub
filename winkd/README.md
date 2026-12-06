@@ -27,3 +27,7 @@ through ser2net or a tunnel and must not run while winkd owns the tty.
   and load as sensors. With `-key`, the API is Noise-encrypted like ESPHome's
   `api: encryption:`; the key file is created on first start and HA asks for
   it when adding the device. Started by `/etc/init.d/S61winkd-btproxy`.
+  With `-lutron` (default), it also bridges Lutron Pico remotes through the
+  stock lutron-core: a "Pair Lutron Pico" button starts pairing, and each
+  paired Pico appears in HA as its own device with a button event entity
+  (`on`, `favorite`, `off`, `raise`/`lower` and their `_release`).

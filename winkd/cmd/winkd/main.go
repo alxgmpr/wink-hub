@@ -63,9 +63,10 @@ func main() {
 		dev := fs.Int("hci", 0, "HCI device index")
 		key := fs.String("key", "", "Noise API key file (base64, created if missing); empty serves plaintext")
 		conns := fs.Bool("connect", true, "proxy GATT connections, not just advertisements")
+		lut := fs.Bool("lutron", true, "bridge Lutron Picos through lutron-core")
 		fs.Parse(args)
 		setupLog(*useSyslog, "winkd-btproxy")
-		runBTProxy(*listen, *dev, *key, *conns)
+		runBTProxy(*listen, *dev, *key, *conns, *lut)
 	case "zigbee-info":
 		fs.Parse(args)
 		setupLog(false, "")
@@ -238,7 +239,7 @@ func info(tty string) {
 
 const version = "2026.12.0"
 
-func runBTProxy(listen string, dev int, keyFile string, conns bool) {
+func runBTProxy(listen string, dev int, keyFile string, conns, lut bool) {
 	sc, err := hci.Open(dev)
 	if err != nil {
 		log.Fatal(err)
@@ -266,6 +267,9 @@ func runBTProxy(listen string, dev int, keyFile string, conns bool) {
 	}
 	if conns {
 		srv.Dial = hci.DialATT
+	}
+	if lut {
+		lutronBridge(srv)
 	}
 	go func() {
 		for {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"encoding/json"
 	"fmt"
 	"log"
 	"math"
@@ -9,8 +10,10 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"winkhub/winkd/espapi"
+	"winkhub/winkd/lutron"
 )
 
 const (
@@ -131,4 +134,71 @@ func hubSensors() []*espapi.Sensor {
 				return float32(v), err == nil
 			}},
 	}
+}
+
+// lutronBridge pairs Pico remotes from HA (a button entity) and turns their
+// presses into HA events, one sub-device per Pico.
+func lutronBridge(srv *espapi.Server) {
+	status := &espapi.TextSensor{ObjectID: "lutron_status", Name: "Lutron status", Icon: "mdi:remote", Diagnostic: true}
+	core := &lutron.Core{Client: "/opt/lutron/lutron-core-client.sh", Sock: "/tmp/lutron-core.sock",
+		DB: "/var/lib/lutron/lutron-db.sqlite", Log: log.Printf}
+	var mu sync.Mutex
+	var picos []lutron.Pico
+	events := map[int64]*espapi.Event{}
+	refresh := func() {
+		ps, err := core.Picos()
+		if err != nil {
+			log.Printf("lutron: %v", err)
+			return
+		}
+		var devs []espapi.SubDevice
+		var evs []*espapi.Event
+		ev := map[int64]*espapi.Event{}
+		for _, p := range ps {
+			id := uint32(p.Serial)
+			devs = append(devs, espapi.SubDevice{ID: id, Name: p.Name})
+			e := &espapi.Event{ObjectID: fmt.Sprintf("pico_%d", p.Serial), Name: "Button", DeviceClass: "button",
+				Types: p.EventTypes(), DeviceID: id}
+			evs = append(evs, e)
+			ev[p.Serial] = e
+		}
+		mu.Lock()
+		picos, events = ps, ev
+		mu.Unlock()
+		log.Printf("lutron: %d Pico(s) paired", len(ps))
+		srv.SetEvents(devs, evs)
+	}
+	core.OnEvent = func(cmd string, args map[string]any) {
+		mu.Lock()
+		serial, typ, ok := lutron.Resolve(picos, cmd, args)
+		e := events[serial]
+		mu.Unlock()
+		if ok && e != nil {
+			srv.FireEvent(e, typ)
+			srv.SetText(status, fmt.Sprintf("Pico %d: %s", serial, typ))
+			return
+		}
+		b, _ := json.Marshal(args)
+		srv.SetText(status, cmd+" "+string(b))
+	}
+	srv.Texts = append(srv.Texts, status)
+	srv.Buttons = append(srv.Buttons, &espapi.Button{ObjectID: "lutron_pair", Name: "Pair Lutron Pico",
+		Icon: "mdi:remote", Config: true, Press: func() {
+			srv.SetText(status, "pairing: starting")
+			serial, err := core.Pair(3*time.Minute, func(s string) { srv.SetText(status, s) })
+			if err != nil {
+				log.Printf("lutron: pairing: %v", err)
+				srv.SetText(status, "pairing failed: "+err.Error())
+				return
+			}
+			log.Printf("lutron: paired %d", serial)
+			srv.SetText(status, fmt.Sprintf("paired Pico %d", serial))
+			refresh()
+		}})
+	go core.Run(make(chan struct{}))
+	go func() {
+		time.Sleep(3 * time.Second) // let the client session start
+		srv.SetText(status, "idle")
+		refresh()
+	}()
 }

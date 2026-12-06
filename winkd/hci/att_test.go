@@ -24,8 +24,11 @@ func (f *fakePeer) Read(p []byte) (int, error) {
 	}
 	return copy(p, b), nil
 }
-func (f *fakePeer) Write(p []byte) (int, error) { f.in <- append([]byte(nil), p...); return len(p), nil }
-func (f *fakePeer) Close() error                { return nil }
+func (f *fakePeer) Write(p []byte) (int, error) {
+	f.in <- append([]byte(nil), p...)
+	return len(p), nil
+}
+func (f *fakePeer) Close() error { return nil }
 
 func errRsp(op byte, h uint16, code byte) []byte {
 	return []byte{attErrorRsp, op, byte(h), byte(h >> 8), code}

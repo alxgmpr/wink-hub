@@ -52,3 +52,4 @@ BR2_TARGET_ROOTFS_UBIFS_MINIOSIZE=0x800
 BR2_TARGET_ROOTFS_UBIFS_MAXLEBCNT=640
 # Extra busybox applets: ntpd (clock from the gateway), pgrep/pkill, nc, stat
 BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(WINK_TOP)/kernel/buildroot/busybox.fragment"
+BR2_PACKAGE_SQLITE=y

@@ -27,10 +27,12 @@ const (
 	msgListEntitiesRequest       = 11
 	msgListEntitiesLight         = 15
 	msgListEntitiesSensor        = 16
+	msgListEntitiesTextSensor    = 18
 	msgListEntitiesDone          = 19
 	msgSubscribeStates           = 20
 	msgLightState                = 24
 	msgSensorState               = 25
+	msgTextSensorState           = 27
 	msgSubscribeLogs             = 28
 	msgLightCommand              = 32
 	msgSubscribeHAServices       = 34
@@ -59,7 +61,11 @@ const (
 	msgBLEUnpairingResponse      = 86
 	msgUnsubscribeBLEAdvertise   = 87
 	msgBLEClearCacheResponse     = 88
+	msgListEntitiesButton        = 61
+	msgButtonCommand             = 62
 	msgBLERawAdvertisements      = 93
+	msgListEntitiesEvent         = 107
+	msgEventResponse             = 108
 	msgScannerStateResponse      = 126
 	msgScannerSetModeRequest     = 127
 	msgDeviceCapabilitiesRequest = 149
@@ -104,8 +110,12 @@ type Server struct {
 	Dial    DialFunc  // GATT connections; nil advertises scanning only
 	Sensors []*Sensor // polled by UpdateSensors
 	Lights  []*Light
+	Buttons []*Button
+	Texts   []*TextSensor
 
 	mu      sync.Mutex
+	dyn     []*Event // replaced at runtime (SetEvents)
+	devices []SubDevice
 	clients map[*conn]struct{}
 	ble     map[uint64]*bleConn
 }
@@ -265,6 +275,12 @@ func (s *Server) dispatch(c *conn, typ int, p []byte) error {
 			varint(15, s.features()).
 			str(12, s.Info.Manufacturer).str(13, s.Info.FriendlyName).str(18, s.Info.BTMAC).
 			boolean(19, s.Key != nil)
+		s.mu.Lock()
+		for _, d := range s.devices {
+			var dm pbuf
+			r = r.bytes(20, dm.varint(1, uint64(d.ID)).str(2, d.Name))
+		}
+		s.mu.Unlock()
 		return c.send(msgDeviceInfoResponse, r)
 	case msgDeviceCapabilitiesRequest:
 		var bt, r pbuf
@@ -281,6 +297,24 @@ func (s *Server) dispatch(c *conn, typ int, p []byte) error {
 				return err
 			}
 		}
+		for _, b := range s.Buttons {
+			if err := c.send(msgListEntitiesButton, b.list()); err != nil {
+				return err
+			}
+		}
+		for _, t := range s.Texts {
+			if err := c.send(msgListEntitiesTextSensor, t.list()); err != nil {
+				return err
+			}
+		}
+		s.mu.Lock()
+		evs := s.dyn
+		s.mu.Unlock()
+		for _, e := range evs {
+			if err := c.send(msgListEntitiesEvent, e.list()); err != nil {
+				return err
+			}
+		}
 		return c.send(msgListEntitiesDone, nil)
 	case msgSubscribeStates:
 		s.mu.Lock()
@@ -291,6 +325,9 @@ func (s *Server) dispatch(c *conn, typ int, p []byte) error {
 		}
 		for _, x := range s.Sensors {
 			c.send(msgSensorState, x.state())
+		}
+		for _, t := range s.Texts {
+			c.send(msgTextSensorState, t.stateMsg())
 		}
 		return nil
 	case msgLightCommand:
@@ -303,6 +340,13 @@ func (s *Server) dispatch(c *conn, typ int, p []byte) error {
 						c.send(msgLightState, st)
 					}
 				})
+			}
+		}
+		return nil
+	case msgButtonCommand:
+		for _, b := range s.Buttons {
+			if entityKey(b.ObjectID) == m.f32[1] && b.Press != nil {
+				go b.Press()
 			}
 		}
 		return nil
@@ -441,4 +485,100 @@ func (l *Light) command(m pmsg) {
 		st.Red, st.Green, st.Blue = m.float(7), m.float(8), m.float(9)
 	}
 	l.Set(st)
+}
+
+// SubDevice is a device shown under this one in Home Assistant (ESPHome
+// sub-devices); entities point at it by ID.
+type SubDevice struct {
+	ID   uint32
+	Name string
+}
+
+// Button is a stateless button entity.
+type Button struct {
+	ObjectID, Name, Icon string
+	Config               bool
+	Press                func()
+}
+
+func (b *Button) list() []byte {
+	var m pbuf
+	m = m.str(1, b.ObjectID).fixed32(2, entityKey(b.ObjectID)).str(3, b.Name).str(5, b.Icon)
+	if b.Config {
+		m = m.varint(7, 1)
+	}
+	return m
+}
+
+// TextSensor is a string sensor entity.
+type TextSensor struct {
+	ObjectID, Name, Icon string
+	Diagnostic           bool
+	mu                   sync.Mutex
+	val                  string
+}
+
+func (t *TextSensor) list() []byte {
+	var m pbuf
+	m = m.str(1, t.ObjectID).fixed32(2, entityKey(t.ObjectID)).str(3, t.Name).str(5, t.Icon)
+	if t.Diagnostic {
+		m = m.varint(7, 2)
+	}
+	return m
+}
+
+func (t *TextSensor) stateMsg() []byte {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	var m pbuf
+	return m.fixed32(1, entityKey(t.ObjectID)).str(2, t.val)
+}
+
+// SetText updates a text sensor and pushes it to subscribed clients.
+func (s *Server) SetText(t *TextSensor, v string) {
+	t.mu.Lock()
+	t.val = v
+	t.mu.Unlock()
+	st := t.stateMsg()
+	s.each(func(c *conn) {
+		if c.states {
+			c.send(msgTextSensorState, st)
+		}
+	})
+}
+
+// Event is an event entity (HA device triggers), optionally on a sub-device.
+type Event struct {
+	ObjectID, Name, DeviceClass string
+	Types                       []string
+	DeviceID                    uint32
+}
+
+func (e *Event) list() []byte {
+	var m pbuf
+	return m.str(1, e.ObjectID).fixed32(2, entityKey(e.ObjectID)).str(3, e.Name).
+		str(8, e.DeviceClass).strs(9, e.Types).varint(10, uint64(e.DeviceID))
+}
+
+// FireEvent sends one event to subscribed clients.
+func (s *Server) FireEvent(e *Event, typ string) {
+	var m pbuf
+	m = m.fixed32(1, entityKey(e.ObjectID)).str(2, typ).varint(3, uint64(e.DeviceID))
+	s.each(func(c *conn) {
+		if c.states {
+			c.send(msgEventResponse, m)
+		}
+	})
+}
+
+// SetEvents replaces the dynamic event entities and sub-devices. Clients
+// only learn entities when they connect, so connected clients are dropped
+// and reconnect (Home Assistant does so within seconds).
+func (s *Server) SetEvents(devs []SubDevice, evs []*Event) {
+	s.mu.Lock()
+	s.devices, s.dyn = devs, evs
+	for c := range s.clients {
+		c.c.Close()
+	}
+	s.mu.Unlock()
 }
