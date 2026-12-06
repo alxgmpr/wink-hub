@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0+
+// SPDX-License-Identifier: GPL-2.0-or-later
 //
 // Wink Hub v1 (ASSY 40-00007-01), i.MX283, 64 MB DDR2.
 //
@@ -92,7 +92,7 @@
 		compatible = "brcm,bcm4334-bt";
 		max-speed = <3000000>;
 		shutdown-gpios = <&gpio1 14 GPIO_ACTIVE_HIGH>;	/* "BT PWRDN" = BT_REG_ON */
-		/* Unit's assigned address from U-Boot env bd_addr (00:21:CC:xx:xx:xx) */
+		/* Unit's address from U-Boot env bd_addr; scripts/build.sh fills it in */
 		local-bd-address = [00 00 00 00 00 00];
 	};
 };
@@ -188,8 +188,8 @@
  * FEC0, RMII to LAN8742A at MDIO address 0. The i.MX drives the 50 MHz
  * REF_CLK out of ENET_CLK ("enet_out" clock in imx28.dtsi). The PHY has no
  * crystal. No Ethernet MAC was ever assigned (U-Boot env has the placeholder
- * 00:04:00:00:00:00). Use the unit's Bluetooth address (bd_addr
- * 00:21:CC:xx:xx:xx) with the locally-administered bit set.
+ * 00:04:00:00:00:00). Use the unit's Bluetooth address (bd_addr) with the
+ * locally-administered bit set; scripts/build.sh fills it in.
  */
 &mac0 {
 	phy-mode = "rmii";

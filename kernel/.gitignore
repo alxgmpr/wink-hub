@@ -3,3 +3,5 @@ out/
 BRIEF.md
 # proprietary stock files (Broadcom BT patch, board nvram) and local keys
 blobs/
+# per-unit/site settings (WINK_BDADDR)
+site.env

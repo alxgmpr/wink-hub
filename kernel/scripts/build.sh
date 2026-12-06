@@ -1,12 +1,17 @@
 #!/bin/bash
 # Build the Wink Hub kernel inside the OrbStack VM "wink-build".
-# Run from the Mac:  ~/wink-hub/kernel/scripts/build.sh [extra make targets]
-# Output: ~/wink-hub/kernel/out/{zImage,imx28-wink-hub.dtb,uImage-dtb,config}
+# Run from the Mac:  kernel/scripts/build.sh [extra make targets]
+# Output: kernel/out/{zImage,imx28-wink-hub.dtb,uImage-dtb,config}
 # The test initramfs (out/initramfs.cpio.gz) is embedded if present.
 # NAND=1: build the NAND install kernel instead (out/uImage-nand): no initramfs,
 # root on UBIFS in app-rootfs (mtd5), and it must fit U-Boot's 4 MiB app_boot read.
+# WINK_BDADDR (the unit's U-Boot env bd_addr, e.g. 00:21:CC:xx:xx:xx) is required,
+# from the environment or kernel/site.env; it sets the DT Bluetooth address and,
+# with the locally-administered bit, the Ethernet MAC.
 set -euo pipefail
-REPO=/path/to/wink-hub/kernel
+REPO=$(cd "$(dirname "$0")/.." && pwd)
+[ -f "$REPO/site.env" ] && . "$REPO/site.env"
+: "${WINK_BDADDR:?set WINK_BDADDR (U-Boot env bd_addr) in the environment or kernel/site.env}"
 if [ "$(uname -s)" = Darwin ]; then
 	exec orb -m wink-build env KVER="${KVER:-6.18}" NO_INITRAMFS="${NO_INITRAMFS:-}" NAND="${NAND:-}" \
 		bash "$REPO/scripts/build.sh" "$@"
@@ -26,7 +31,12 @@ export ARCH=arm CROSS_COMPILE=arm-linux-gnueabi-
 mkdir -p "$OBJ" "$OUT"
 
 # Board DTS into the tree (the tree is a scratch clone; the repo is the source of truth)
-cp "$REPO/dts/imx28-wink-hub.dts" "$DTSDIR/"
+IFS=: read -r a b c d e f <<<"$(echo "$WINK_BDADDR" | tr A-F a-f)"
+eth0=$(printf %02x $((0x$a | 2)))
+sed -e "s/local-bd-address = \[[^]]*\]/local-bd-address = [$f $e $d $c $b $a]/" \
+	-e "s/local-mac-address = \[[^]]*\]/local-mac-address = [$eth0 $b $c $d $e $f]/" \
+	"$REPO/dts/imx28-wink-hub.dts" >"$DTSDIR/imx28-wink-hub.dts"
+grep -q "local-bd-address = \[$f $e" "$DTSDIR/imx28-wink-hub.dts"
 grep -q imx28-wink-hub.dtb "$DTSDIR/Makefile" ||
 	echo 'dtb-$(CONFIG_ARCH_MXS) += imx28-wink-hub.dtb' >> "$DTSDIR/Makefile"
 

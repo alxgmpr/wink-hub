@@ -1,9 +1,9 @@
 #!/bin/bash
 # Build a static busybox and the test initramfs (cpio.gz) inside the VM.
-# Output: ~/wink-hub/kernel/out/initramfs.cpio.gz (embedded by build.sh).
+# Output: kernel/out/initramfs.cpio.gz (embedded by build.sh).
 # Includes out/rootfs.squashfs if built; /init then switches to it.
 set -euo pipefail
-REPO=/path/to/wink-hub/kernel
+REPO=$(cd "$(dirname "$0")/.." && pwd)
 if [ "$(uname -s)" = Darwin ]; then
 	exec orb -m wink-build bash "$REPO/scripts/build-initramfs.sh" "$@"
 fi

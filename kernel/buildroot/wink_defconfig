@@ -13,8 +13,8 @@ BR2_ROOTFS_DEVICE_CREATION_DYNAMIC_MDEV=y
 BR2_SYSTEM_DHCP="eth0"
 BR2_TARGET_GENERIC_GETTY_PORT="ttyAMA0"
 BR2_TARGET_GENERIC_GETTY_BAUDRATE_115200=y
-BR2_ROOTFS_OVERLAY="/path/to/wink-hub/kernel/buildroot/overlay /path/to/wink-hub/kernel/blobs /path/to/wink-hub/kernel/out/modules-nand /path/to/wink-hub/winkd/out/overlay"
-BR2_ROOTFS_POST_BUILD_SCRIPT="/path/to/wink-hub/kernel/buildroot/post-build.sh"
+BR2_ROOTFS_OVERLAY="$(WINK_TOP)/kernel/buildroot/overlay $(WINK_TOP)/kernel/blobs $(WINK_TOP)/kernel/out/modules-nand $(WINK_TOP)/winkd/out/overlay"
+BR2_ROOTFS_POST_BUILD_SCRIPT="$(WINK_TOP)/kernel/buildroot/post-build.sh"
 BR2_PACKAGE_LINUX_FIRMWARE=y
 BR2_PACKAGE_LINUX_FIRMWARE_BRCM_BCM43XX=y
 BR2_PACKAGE_WIRELESS_REGDB=y
@@ -51,4 +51,4 @@ BR2_TARGET_ROOTFS_UBIFS_LEBSIZE=0x1f000
 BR2_TARGET_ROOTFS_UBIFS_MINIOSIZE=0x800
 BR2_TARGET_ROOTFS_UBIFS_MAXLEBCNT=640
 # Extra busybox applets: ntpd (clock from the gateway), pgrep/pkill, nc, stat
-BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="/path/to/wink-hub/kernel/buildroot/busybox.fragment"
+BR2_PACKAGE_BUSYBOX_CONFIG_FRAGMENT_FILES="$(WINK_TOP)/kernel/buildroot/busybox.fragment"
