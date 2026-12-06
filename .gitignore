@@ -1,0 +1,16 @@
+.DS_Store
+# raw NAND dumps of the stock firmware (proprietary, large)
+backup/
+# serial/console logs and vendor datasheets
+*.log
+screenlog.*
+*.pdf
+# stock Lutron binaries and their Ghidra projects/decompiles (proprietary)
+lutron/stock/
+lutron/ghidra/
+lutron/decomp/
+__pycache__/
+# full bench log with site-specific network details
+NOTES.local.md
+# raw captures from a specific unit
+lutron/captures/
