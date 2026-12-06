@@ -7,32 +7,43 @@ import (
 
 func TestPicoEvents(t *testing.T) {
 	p := Pico{Serial: 1234, Model: "PJ-3BRL", Buttons: []Button{
-		{Component: 2, Type: 5, PresetIDs: []int64{10}, Event: buttonName("PJ-3BRL", 2, 5)},
-		{Component: 3, Type: 5, PresetIDs: []int64{11}, Event: buttonName("PJ-3BRL", 3, 5)},
-		{Component: 4, Type: 5, PresetIDs: []int64{12}, Event: buttonName("PJ-3BRL", 4, 5)},
-		{Component: 5, Type: 6, PresetIDs: []int64{13}, Event: buttonName("PJ-3BRL", 5, 6)},
-		{Component: 6, Type: 7, PresetIDs: []int64{14}, Event: buttonName("PJ-3BRL", 6, 7)},
+		{Component: 2, Type: 5}, {Component: 3, Type: 5}, {Component: 4, Type: 5},
+		{Component: 5, Type: 6}, {Component: 6, Type: 7},
 	}}
+	nameButtons(p.Buttons)
 	want := []string{"on", "favorite", "off", "raise", "raise_release", "lower", "lower_release"}
 	if got := p.EventTypes(); !reflect.DeepEqual(got, want) {
 		t.Fatalf("event types %v", got)
 	}
 	cases := []struct {
-		cmd  string
-		args map[string]any
-		want string
+		comp   int
+		action byte
+		want   string
+		ok     bool
 	}{
-		{"PresetActivate", map[string]any{"PresetID": 12.0}, "off"},
-		{"Raise", map[string]any{"PresetID": 13.0}, "raise"},
-		{"RaiseLowerStop", map[string]any{"ObjectId": 14.0}, "lower_release"},
+		{4, ActionPress, "off", true},
+		{4, ActionRelease, "", false},
+		{5, ActionPress, "raise", true},
+		{6, ActionRelease, "lower_release", true},
+		{9, ActionPress, "", false},
 	}
 	for _, c := range cases {
-		s, ev, ok := Resolve([]Pico{p}, c.cmd, c.args)
-		if !ok || s != 1234 || ev != c.want {
-			t.Errorf("%s %v -> %d %q %v", c.cmd, c.args, s, ev, ok)
+		ev, ok := Resolve([]Pico{p}, 1234, c.comp, c.action)
+		if ok != c.ok || ev != c.want {
+			t.Errorf("component %d action %d -> %q %v", c.comp, c.action, ev, ok)
 		}
 	}
-	if _, _, ok := Resolve([]Pico{p}, "PresetActivate", map[string]any{"PresetID": 99.0}); ok {
-		t.Error("unknown preset resolved")
+	if _, ok := Resolve([]Pico{p}, 99, 4, ActionPress); ok {
+		t.Error("unknown serial resolved")
+	}
+}
+
+func TestFourButtonPico(t *testing.T) {
+	bs := []Button{{Component: 8, Type: 5}, {Component: 9, Type: 6}, {Component: 10, Type: 7}, {Component: 11, Type: 5}}
+	nameButtons(bs)
+	p := Pico{Buttons: bs}
+	want := []string{"on", "raise", "raise_release", "lower", "lower_release", "off"}
+	if got := p.EventTypes(); !reflect.DeepEqual(got, want) {
+		t.Fatalf("event types %v", got)
 	}
 }

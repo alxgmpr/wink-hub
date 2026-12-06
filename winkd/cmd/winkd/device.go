@@ -20,6 +20,8 @@ const (
 	ledDir   = "/sys/class/leds/rgb:status"
 	ledState = "/var/lib/winkd/led" // "R G B BRIGHTNESS", restored at start
 	iioDir   = "/sys/bus/iio/devices/iio:device0"
+	// datagram socket the lutron-relay sends button reports to
+	lutronReports = "/var/run/winkd-lutron.sock"
 )
 
 func readTrim(path string) string {
@@ -168,15 +170,27 @@ func lutronBridge(srv *espapi.Server) {
 		log.Printf("lutron: %d Pico(s) paired", len(ps))
 		srv.SetEvents(devs, evs)
 	}
-	core.OnEvent = func(cmd string, args map[string]any) {
+	// lutron-core does not tell its clients about button presses; the
+	// lutron-relay between it and the coprocessor sends them here.
+	if err := lutron.ListenReports(lutronReports, func(m lutron.ReportMsg) {
 		mu.Lock()
-		serial, typ, ok := lutron.Resolve(picos, cmd, args)
-		e := events[serial]
+		typ, ok := lutron.Resolve(picos, int64(m.Serial), int(m.Component), m.Action)
+		e := events[int64(m.Serial)]
 		mu.Unlock()
 		if ok && e != nil {
 			srv.FireEvent(e, typ)
-			srv.SetText(status, fmt.Sprintf("Pico %d: %s", serial, typ))
+			srv.SetText(status, fmt.Sprintf("Pico %d: %s", m.Serial, typ))
 			return
+		}
+		if m.Action == lutron.ActionPress || e == nil {
+			srv.SetText(status, fmt.Sprintf("report %d component %d action %d", m.Serial, m.Component, m.Action))
+		}
+	}); err != nil {
+		log.Printf("lutron: reports: %v", err)
+	}
+	core.OnEvent = func(cmd string, args map[string]any) {
+		if strings.HasSuffix(cmd, "Response") {
+			return // replies to other clients
 		}
 		b, _ := json.Marshal(args)
 		srv.SetText(status, cmd+" "+string(b))

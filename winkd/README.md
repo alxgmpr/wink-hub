@@ -30,4 +30,8 @@ through ser2net or a tunnel and must not run while winkd owns the tty.
   With `-lutron` (default), it also bridges Lutron Pico remotes through the
   stock lutron-core: a "Pair Lutron Pico" button starts pairing, and each
   paired Pico appears in HA as its own device with a button event entity
-  (`on`, `favorite`, `off`, `raise`/`lower` and their `_release`).
+  (`on`, `favorite`, `off`, `raise`/`lower` and their `_release`). Presses
+  come from `lutron-relay`.
+- `winkd lutron-relay` - a pty between lutron-core and the Lutron
+  coprocessor UART. It passes every byte through, decodes the link frames,
+  and sends button reports to btproxy (`-trace` logs every frame).

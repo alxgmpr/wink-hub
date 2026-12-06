@@ -260,9 +260,8 @@ func (c *Core) Unpair(serial int64) error {
 
 // Button is one physical Pico button.
 type Button struct {
-	Component int // Lutron component number (2 = top/on ... 6 = lower)
-	Type      int // 5 preset, 6 raise, 7 lower
-	PresetIDs []int64
+	Component int    // Lutron component number (2-6 on PJ2-3BRL, 8-11 on the 4-button Pico)
+	Type      int    // 5 preset, 6 raise, 7 lower
 	Event     string // event type name, e.g. "on", "favorite", "raise"
 }
 
@@ -273,33 +272,38 @@ type Pico struct {
 	Buttons []Button
 }
 
-// buttonName names Pico buttons the way the Lutron Caséta integration does.
-func buttonName(model string, comp, typ int) string {
-	switch typ {
-	case 6:
-		return "raise"
-	case 7:
-		return "lower"
+// nameButtons names a Pico's buttons the way the Lutron Caséta integration
+// does: raise/lower by button type; the preset buttons by count and order
+// (top to bottom): 1 "button"; 2 "on", "off"; 3 "on", "favorite", "off";
+// more "button_1".."button_N". Component numbers differ between models
+// (2-6 on PJ2-3BRL, 8-11 on the 4-button Pico).
+func nameButtons(bs []Button) {
+	var presets []*Button
+	for i := range bs {
+		switch bs[i].Type {
+		case 6:
+			bs[i].Event = "raise"
+		case 7:
+			bs[i].Event = "lower"
+		default:
+			presets = append(presets, &bs[i])
+		}
 	}
-	switch {
-	case strings.HasPrefix(model, "1 Button"):
-		return "button"
-	case comp == 2:
-		return "on"
-	case comp == 3:
-		return "favorite"
-	case comp == 4:
-		return "off"
+	names := map[int][]string{1: {"button"}, 2: {"on", "off"}, 3: {"on", "favorite", "off"}}[len(presets)]
+	for i, b := range presets {
+		if names != nil {
+			b.Event = names[i]
+		} else {
+			b.Event = fmt.Sprintf("button_%d", i+1)
+		}
 	}
-	return fmt.Sprintf("button_%d", comp)
 }
 
-// Picos lists paired Pico remotes with their buttons and preset IDs.
+// Picos lists paired Pico remotes with their buttons.
 func (c *Core) Picos() ([]Pico, error) {
-	q := `SELECT d.SerialNumber, d.Name, di.ModelNumber, bi.ComponentNumber, bi.ButtonTypeID, IFNULL(p.PresetID, -1)
+	q := `SELECT d.SerialNumber, d.Name, di.ModelNumber, bi.ComponentNumber, bi.ButtonTypeID
 FROM Device d JOIN DeviceInfo di USING(DeviceInfoID)
 JOIN Button b ON b.DeviceID = d.DeviceID JOIN ButtonInfo bi ON bi.ButtonInfoID = b.ButtonInfoID
-LEFT JOIN Preset p ON p.ProgrammingModelID = b.ProgrammingModelID
 WHERE di.XMLDescription LIKE 'PICO%' ORDER BY d.SerialNumber, bi.ComponentNumber;`
 	out, err := exec.Command("sqlite3", "-readonly", "-separator", "\t", c.DB, q).Output()
 	if err != nil {
@@ -308,57 +312,45 @@ WHERE di.XMLDescription LIKE 'PICO%' ORDER BY d.SerialNumber, bi.ComponentNumber
 	var picos []Pico
 	for _, l := range strings.Split(strings.TrimSpace(string(out)), "\n") {
 		f := strings.Split(l, "\t")
-		if len(f) != 6 {
+		if len(f) != 5 {
 			continue
 		}
 		serial, _ := strconv.ParseInt(f[0], 10, 64)
 		comp, _ := strconv.Atoi(f[3])
 		typ, _ := strconv.Atoi(f[4])
-		preset, _ := strconv.ParseInt(f[5], 10, 64)
 		if len(picos) == 0 || picos[len(picos)-1].Serial != serial {
 			picos = append(picos, Pico{Serial: serial, Name: f[1], Model: f[2]})
 		}
 		p := &picos[len(picos)-1]
-		if n := len(p.Buttons); n == 0 || p.Buttons[n-1].Component != comp {
-			p.Buttons = append(p.Buttons, Button{Component: comp, Type: typ, Event: buttonName(p.Model, comp, typ)})
-		}
-		if preset >= 0 {
-			b := &p.Buttons[len(p.Buttons)-1]
-			b.PresetIDs = append(b.PresetIDs, preset)
-		}
+		p.Buttons = append(p.Buttons, Button{Component: comp, Type: typ})
+	}
+	for i := range picos {
+		nameButtons(picos[i].Buttons)
 	}
 	return picos, nil
 }
 
-// Resolve maps an incoming report to (pico serial, event type). lutron-core
-// reports Pico presses by preset (PresetActivate) or as raise/lower/stop.
-func Resolve(picos []Pico, cmd string, args map[string]any) (int64, string, bool) {
-	ids := []int64{}
-	for _, k := range []string{"PresetID", "ObjectId", "ObjectID"} {
-		if v, ok := num(args, k); ok {
-			ids = append(ids, v)
-		}
-	}
+// Resolve maps a coprocessor button report to (event type, ok). Every
+// button fires its name on press; raise and lower also fire "<name>_release".
+func Resolve(picos []Pico, serial int64, component int, action byte) (string, bool) {
 	for _, p := range picos {
+		if p.Serial != serial {
+			continue
+		}
 		for _, b := range p.Buttons {
-			for _, pid := range b.PresetIDs {
-				for _, id := range ids {
-					if id != pid {
-						continue
-					}
-					switch cmd {
-					case "PresetActivate":
-						return p.Serial, b.Event, true
-					case "Raise", "Lower":
-						return p.Serial, b.Event, true
-					case "RaiseLowerStop":
-						return p.Serial, b.Event + "_release", true
-					}
-				}
+			if b.Component != component {
+				continue
 			}
+			switch {
+			case action == ActionPress:
+				return b.Event, true
+			case action == ActionRelease && (b.Type == 6 || b.Type == 7):
+				return b.Event + "_release", true
+			}
+			return "", false
 		}
 	}
-	return 0, "", false
+	return "", false
 }
 
 // EventTypes lists the event types a Pico's entity can fire.

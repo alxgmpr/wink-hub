@@ -28,11 +28,12 @@ import (
 	"winkhub/winkd/espapi"
 	"winkhub/winkd/ezsp"
 	"winkhub/winkd/hci"
+	"winkhub/winkd/lutron"
 	"winkhub/winkd/zigbee"
 )
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: winkd zigbee|zigbee-commission|zigbee-info|btproxy [flags]")
+	fmt.Fprintln(os.Stderr, "usage: winkd zigbee|zigbee-commission|zigbee-info|btproxy|lutron-relay [flags]")
 	os.Exit(2)
 }
 
@@ -67,6 +68,15 @@ func main() {
 		fs.Parse(args)
 		setupLog(*useSyslog, "winkd-btproxy")
 		runBTProxy(*listen, *dev, *key, *conns, *lut)
+	case "lutron-relay":
+		uart := fs.String("uart", "/dev/ttyAPP2", "Lutron coprocessor UART")
+		link := fs.String("link", "/dev/ttyLUTRON", "pty symlink for lutron-core")
+		events := fs.String("events", lutronReports, "socket to send button reports to")
+		trace := fs.String("trace", "", "append every link frame to this file")
+		fs.Parse(args)
+		setupLog(*useSyslog, "winkd-lutron-relay")
+		r := &lutron.Relay{UART: *uart, Link: *link, Events: *events, Trace: *trace, Log: log.Printf}
+		log.Fatal(r.Run())
 	case "zigbee-info":
 		fs.Parse(args)
 		setupLog(false, "")

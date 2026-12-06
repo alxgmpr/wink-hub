@@ -108,6 +108,39 @@ Inferred names from response pairs: 0x0100 enter addressing, 0x0103 exit address
 0x0510 lower, 0x0513 stop, 0x0522 system status query, 0xE203 ping, 0xE205 set function tests complete.
 Unknown: which of 0x0504-0x051C is GoToLevel / assignment command; 0x04xx, 0x06xx (likely diagnostics), 0xE1xx.
 
+### Button reports (captured 2026-12-06)
+Captured by `winkd lutron-relay` (a pty between lutron-core and ttyAPP2) from a 4-button
+Pico, class 0x01070221, serial SSSSSSSS, link address 5, buttons on / raise / lower / off
+on components 8 / 9 / 10 / 11. Every press and every release is one 0x0500 report.
+lutron-core does not pass these to its JSON clients, and logs "Could not find a component
+record" for components missing from its DB.
+
+```
+0500 | seq | serial (4) | component (2) | action | len | data
+05 00  81   SS SS SS SS   00 08           00       00          on pressed
+05 00  82   SS SS SS SS   00 08           01       00          on released
+```
+- action: 0 press, 1 release. A held button is a press and, later, a release.
+- seq cycles 0x81, 0x82, 0x83, 0x84.
+
+The coprocessor follows a report with the programmed action:
+
+| Frame | When |
+|---|---|
+| `0501 82 SSSSSSSS 0020 0000` | on released (preset 0x20) |
+| `0501 82 SSSSSSSS 0021 0000` | off released (preset 0x21) |
+| `050D 81 SSSSSSSS` | raise pressed |
+| `0510 83 SSSSSSSS` | lower pressed |
+| `0513 .. SSSSSSSS 0001 0052`, `0000 0069`, `0100 C3` | raise/lower released (stop); trailing bytes not decoded |
+
+### Pairing (JSON, lutron-core 00.06.00)
+`RequestEnterAddressingMode` → `AddressingModeResponse` {Status 0}. The held device arrives as
+`DevicePresentResponse` {SerialNumber, DeviceClass, LinkAddress 0x7F, FirmwareRevision "255.255",
+Status 3}. Then `RequestAddressDevice` {Name, SerialNumber, DeviceClass} → `AddressDeviceResponse`
+(Status 0, or 12 when the class matches no `SupportedDevices` row), and lutron-core exits
+addressing itself. `RequestUnaddressDevice` {SerialNumber} → `UnaddressDeviceResponse` {Status 0}.
+Replies are broadcast to every connected client.
+
 ## Coprocessor firmware
 Embedded in `stock/lutron-coproc-firmware-update-app` as a scrambled S-record file; extracted
 with `tools/extract_coproc_fw.py` (printable-char shift cipher, key = 0x30EE mod 95, +1 per char).
@@ -118,6 +151,6 @@ with `tools/extract_coproc_fw.py` (printable-char shift cipher, key = 0x30EE mod
   (raw Cortex-M3 at 0x08003000). Full decompiles in `decomp/`.
 
 ## Open
-- Payload layouts: GoToLevel/assignment command, incoming events (0x0500/0x0501/0x050D-0x0513), pairing (0x0100-0x0108), property update 0x0521.
+- Payload layouts: GoToLevel/assignment command, the tail of 0x0513, pairing (0x0100-0x0108), property update 0x0521.
 - Whether RF is enabled on this unit (SetFunctionTestsComplete state).
 - RF layer inside the coproc firmware (CC110L driver, Clear Connect packet format).

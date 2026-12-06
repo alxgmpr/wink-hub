@@ -1,19 +1,31 @@
 #!/bin/sh
 # Stock Wink 4.3.60 lutron-core (proprietary, from blobs/opt/lutron) driving the
-# Lutron Clear Connect coprocessor on ttyAPP2. Clients: lutron-core-client -s /tmp/lutron-core.sock
+# Lutron Clear Connect coprocessor. lutron-core opens /dev/ttyLUTRON, a pty
+# that `winkd lutron-relay` connects byte-for-byte to the UART (ttyAPP2); the
+# relay decodes button reports, which lutron-core never passes to clients,
+# for winkd btproxy. Set TRACE=/path to log every link frame.
+# Clients: lutron-core-client -s /tmp/lutron-core.sock
 DB=/var/lib/lutron/lutron-db.sqlite
+RELAY_PID=/var/run/winkd-lutron-relay.pid
+LINK=/dev/ttyLUTRON
 case "$1" in
 start)
 	printf "Starting lutron-core: "
 	[ -f "$DB" ] || { mkdir -p /var/lib/lutron && cp /opt/lutron/lutron-db.sqlite "$DB"; }
 	# add device classes the stock catalogue lacks (idempotent)
 	sqlite3 "$DB" < /opt/lutron/catalog-extra.sql || echo "lutron catalogue extras failed" >&2
+	start-stop-daemon -S -q -b -m -p "$RELAY_PID" -x /usr/bin/winkd -- \
+		lutron-relay -syslog -link "$LINK" ${TRACE:+-trace "$TRACE"}
+	i=0; while [ ! -e "$LINK" ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+	[ -e "$LINK" ] || { echo "FAIL (no $LINK)"; exit 1; }
 	/opt/lutron/lutron-core.sh && echo OK || echo FAIL
 	;;
 stop)
 	printf "Stopping lutron-core: "
 	[ -f /var/run/lutron-core.pid ] && kill "$(cat /var/run/lutron-core.pid)" 2>/dev/null
-	rm -f /var/run/lutron-core.pid; echo OK
+	rm -f /var/run/lutron-core.pid
+	sleep 1
+	start-stop-daemon -K -q -p "$RELAY_PID" && rm -f "$RELAY_PID"; echo OK
 	;;
 restart) "$0" stop; sleep 1; "$0" start ;;
 *) echo "usage: $0 {start|stop|restart}"; exit 1 ;;
