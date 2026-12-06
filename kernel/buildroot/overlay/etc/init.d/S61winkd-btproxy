@@ -1,0 +1,20 @@
+#!/bin/sh
+# ESPHome-API Bluetooth proxy (winkd), TCP 6053. Owns hci0 (no bluetoothd).
+DAEMON=/usr/bin/winkd
+PIDFILE=/var/run/winkd-btproxy.pid
+case "$1" in
+start)
+	printf "Starting winkd btproxy: "
+	start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON" -- btproxy -syslog && echo OK || echo FAIL
+	;;
+stop)
+	printf "Stopping winkd btproxy: "
+	start-stop-daemon -K -q -p "$PIDFILE" && rm -f "$PIDFILE"; echo OK
+	;;
+restart)
+	"$0" stop; sleep 1; "$0" start
+	;;
+*)
+	echo "usage: $0 start|stop|restart"; exit 1
+	;;
+esac

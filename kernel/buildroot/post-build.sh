@@ -13,3 +13,6 @@ if [ -d "$T/root/.ssh" ]; then
 	chmod 700 "$T/root/.ssh"
 	chmod 600 "$T/root/.ssh/authorized_keys" 2>/dev/null || true
 fi
+# winkd btproxy owns hci0 through a raw HCI socket; bluetoothd would fight it
+# for the controller. bluetoothctl/btmgmt stay for manual debugging.
+rm -f "$T/etc/init.d/S40bluetoothd"
