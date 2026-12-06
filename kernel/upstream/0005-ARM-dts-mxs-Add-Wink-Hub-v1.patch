@@ -1,0 +1,462 @@
+From 64666ef4e54994eb9b1649cc7688ad608c6e2f57 Mon Sep 17 00:00:00 2001
+From: Alex Gompper <2645149+alxgmpr@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 13:08:38 -0700
+Subject: [PATCH 5/5] ARM: dts: mxs: Add Wink Hub v1
+
+The Wink Hub v1 is a home automation hub built around an i.MX283 with
+64 MiB DDR2 and 128 MiB SLC NAND. Besides the SoC it carries:
+
+- a BCM4334 Wi-Fi/Bluetooth module (SDIO on SSP0, UART on AUART0)
+- footprints for a LAN8742A RMII Ethernet PHY and its jack, not
+  fitted on production units
+- Zigbee (EM357), Z-Wave (SD3502), Lutron Clear Connect and Kidde
+  radio coprocessors on AUART1-4
+- an RGB status LED on PWM0/1/3
+- the debug console on the DUART (JP5)
+
+The NAND partitions follow the vendor bootloader's layout; the
+bootloader, updater and database partitions are marked read-only.
+
+Signed-off-by: Alex Gompper <2645149+alxgmpr@users.noreply.github.com>
+---
+ arch/arm/boot/dts/nxp/mxs/Makefile           |   1 +
+ arch/arm/boot/dts/nxp/mxs/imx28-wink-hub.dts | 417 +++++++++++++++++++
+ 2 files changed, 418 insertions(+)
+ create mode 100644 arch/arm/boot/dts/nxp/mxs/imx28-wink-hub.dts
+
+diff --git a/arch/arm/boot/dts/nxp/mxs/Makefile b/arch/arm/boot/dts/nxp/mxs/Makefile
+index d72ba702b..aa162143a 100644
+--- a/arch/arm/boot/dts/nxp/mxs/Makefile
++++ b/arch/arm/boot/dts/nxp/mxs/Makefile
+@@ -32,4 +32,5 @@ dtb-$(CONFIG_ARCH_MXS) += \
+ 	imx28-sps1.dtb \
+ 	imx28-ts4600.dtb \
+ 	imx28-tx28.dtb \
++	imx28-wink-hub.dtb \
+ 	imx28-xea.dtb
+diff --git a/arch/arm/boot/dts/nxp/mxs/imx28-wink-hub.dts b/arch/arm/boot/dts/nxp/mxs/imx28-wink-hub.dts
+new file mode 100644
+index 000000000..09ed4fb54
+--- /dev/null
++++ b/arch/arm/boot/dts/nxp/mxs/imx28-wink-hub.dts
+@@ -0,0 +1,417 @@
++// SPDX-License-Identifier: GPL-2.0-or-later
++//
++// Copyright 2012 Freescale Semiconductor, Inc.
++// Copyright 2026 Alex Gompper
++//
++// Wink Hub v1 (ASSY 40-00007-01): i.MX283, 64 MB DDR2, 128 MiB SLC NAND,
++// BCM4334 Wi-Fi/Bluetooth, LAN8742A Ethernet PHY, and serial-attached
++// Zigbee, Z-Wave, Lutron Clear Connect and Kidde radio coprocessors.
++
++/dts-v1/;
++#include <dt-bindings/gpio/gpio.h>
++#include <dt-bindings/leds/common.h>
++#include "imx28.dtsi"
++
++/ {
++	model = "Wink Hub v1";
++	compatible = "wink,hub-v1", "fsl,imx28";
++
++	chosen {
++		stdout-path = &duart;
++	};
++
++	led-controller {
++		compatible = "pwm-leds-multicolor";
++
++		multi-led {
++			color = <LED_COLOR_ID_RGB>;
++			function = LED_FUNCTION_STATUS;
++			max-brightness = <255>;
++
++			led-red {
++				pwms = <&pwm 0 5000000 0>;
++				color = <LED_COLOR_ID_RED>;
++			};
++
++			led-green {
++				pwms = <&pwm 1 5000000 0>;
++				color = <LED_COLOR_ID_GREEN>;
++			};
++
++			led-blue {
++				pwms = <&pwm 3 5000000 0>;
++				color = <LED_COLOR_ID_BLUE>;
++			};
++		};
++	};
++
++	memory@40000000 {
++		device_type = "memory";
++		reg = <0x40000000 0x04000000>;
++	};
++
++	/* WL_REG_ON of the BCM4334 */
++	wifi_pwrseq: wifi-pwrseq {
++		compatible = "mmc-pwrseq-simple";
++		reset-gpios = <&gpio1 13 GPIO_ACTIVE_LOW>;
++		post-power-on-delay-ms = <100>;
++	};
++};
++
++/* BCM4334 Bluetooth, H4 with flow control */
++&auart0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&auart0_pins_a>;
++	uart-has-rtscts;
++	status = "okay";
++
++	bluetooth {
++		compatible = "brcm,bcm4334-bt";
++		max-speed = <3000000>;
++		shutdown-gpios = <&gpio1 14 GPIO_ACTIVE_HIGH>;
++		/* Per-unit address, to be filled in by the bootloader */
++		local-bd-address = [00 00 00 00 00 00];
++	};
++};
++
++/* Z-Wave SD3502 (Serial API) */
++&auart1 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&auart1_2pins_a>;
++	status = "okay";
++};
++
++/* Lutron Clear Connect coprocessor */
++&auart2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&auart2_2pins_a>;
++	status = "okay";
++};
++
++/* Kidde coprocessor */
++&auart3 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&auart3_2pins_a>;
++	status = "okay";
++};
++
++/* Zigbee EM357 network coprocessor (software flow control) */
++&auart4 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&auart4_pins_wink>;
++	status = "okay";
++};
++
++/* Debug console on JP5 */
++&duart {
++	pinctrl-names = "default";
++	pinctrl-0 = <&duart_pins_wink>;
++	status = "okay";
++};
++
++&gpio1 {
++	gpio-line-names =
++		"", "", "", "", "", "",
++		"CL_RF_LINK_IRQ", "ZWAVE_RESET", "LUT_CC_BUTTON", "ZIGBEE_RESET",
++		"LUTRON_RESET", "ETH_PHY_RESET", "ZIGBEE_INT", "WIFI_PWRDN",
++		"BT_PWRDN", "KIDDE_RESET", "KIDDE_DATA", "ETH_INT",
++		"WIFI_WAKE", "KIDDE_RF_CLK", "KIDDE_GPIO", "BT_POST_WAKE",
++		"BT_WAKE", "WIFI_WAKE2",
++		"", "", "", "", "", "", "", "";
++
++	/*
++	 * The vendor firmware drives these outputs high at boot; the radio
++	 * coprocessors are held in reset or misbehave otherwise.
++	 */
++	cl-rf-link-irq-hog {
++		gpio-hog;
++		gpios = <6 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "CL_RF_LINK_IRQ";
++	};
++
++	lut-cc-button-hog {
++		gpio-hog;
++		gpios = <8 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "LUT_CC_BUTTON";
++	};
++
++	zigbee-reset-hog {
++		gpio-hog;
++		gpios = <9 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "ZIGBEE_RESET";
++	};
++
++	lutron-reset-hog {
++		gpio-hog;
++		gpios = <10 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "LUTRON_RESET";
++	};
++
++	kidde-reset-hog {
++		gpio-hog;
++		gpios = <15 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "KIDDE_RESET";
++	};
++
++	wifi-wake-hog {
++		gpio-hog;
++		gpios = <18 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "WIFI_WAKE";
++	};
++
++	kidde-rf-clk-hog {
++		gpio-hog;
++		gpios = <19 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "KIDDE_RF_CLK";
++	};
++
++	bt-wake-hog {
++		gpio-hog;
++		gpios = <22 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "BT_WAKE";
++	};
++
++	wifi-wake2-hog {
++		gpio-hog;
++		gpios = <23 GPIO_ACTIVE_HIGH>;
++		output-high;
++		line-name = "WIFI_WAKE2";
++	};
++};
++
++&gpio2 {
++	/* Driven low by the vendor firmware; function unknown */
++	gpio2-9-hog {
++		gpio-hog;
++		gpios = <9 GPIO_ACTIVE_HIGH>;
++		output-low;
++		line-name = "GPIO2_9";
++	};
++
++	gpio2-15-hog {
++		gpio-hog;
++		gpios = <15 GPIO_ACTIVE_HIGH>;
++		output-low;
++		line-name = "GPIO2_15";
++	};
++};
++
++&gpmi {
++	#size-cells = <0>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&gpmi_pins_a &gpmi_status_cfg &gpmi_pins_wink>;
++	status = "okay";
++
++	nand@0 {
++		reg = <0>;
++
++		partitions {
++			compatible = "fixed-partitions";
++			#address-cells = <1>;
++			#size-cells = <1>;
++
++			partition@0 {
++				label = "u-boot";
++				reg = <0x00000000 0x00300000>;
++				read-only;
++			};
++
++			partition@300000 {
++				label = "updater-kernel";
++				reg = <0x00300000 0x00400000>;
++				read-only;
++			};
++
++			partition@700000 {
++				label = "updater-rootfs";
++				reg = <0x00700000 0x01c00000>;
++				read-only;
++			};
++
++			partition@2300000 {
++				label = "database";
++				reg = <0x02300000 0x00800000>;
++				read-only;
++			};
++
++			partition@2b00000 {
++				label = "app-kernel";
++				reg = <0x02b00000 0x00800000>;
++			};
++
++			partition@3300000 {
++				label = "app-rootfs";
++				reg = <0x03300000 0x04d00000>;
++			};
++		};
++	};
++};
++
++&lradc {
++	status = "okay";
++};
++
++/*
++ * RMII to a LAN8742A; the i.MX supplies the 50 MHz reference clock.
++ * Production units do not have the PHY, its supply ferrite (L1) or the
++ * jack fitted, so the MAC is disabled; enable it on reworked units.
++ * No MAC address is programmed in hardware.
++ */
++&mac0 {
++	phy-mode = "rmii";
++	pinctrl-names = "default";
++	pinctrl-0 = <&mac0_pins_a>;
++	phy-handle = <&ethphy0>;
++	status = "disabled";
++
++	mdio {
++		#address-cells = <1>;
++		#size-cells = <0>;
++		reset-gpios = <&gpio1 11 GPIO_ACTIVE_LOW>;
++		reset-delay-us = <1000>;
++		reset-post-delay-us = <5000>;
++
++		ethphy0: ethernet-phy@0 {
++			compatible = "ethernet-phy-id0007.c131",
++				     "ethernet-phy-ieee802.3-c22";
++			reg = <0>;
++		};
++	};
++};
++
++&pinctrl {
++	pinctrl-names = "default";
++	pinctrl-0 = <&hog_pins_wink &hog_pins_wink_pu>;
++
++	hog_pins_wink: hog@0 {
++		reg = <0>;
++		fsl,pinmux-ids = <
++			MX28_PAD_LCD_D06__GPIO_1_6
++			MX28_PAD_LCD_D08__GPIO_1_8
++			MX28_PAD_LCD_D09__GPIO_1_9
++			MX28_PAD_LCD_D10__GPIO_1_10
++			MX28_PAD_LCD_D11__GPIO_1_11
++			MX28_PAD_LCD_D12__GPIO_1_12
++			MX28_PAD_LCD_D13__GPIO_1_13
++			MX28_PAD_LCD_D14__GPIO_1_14
++			MX28_PAD_LCD_D15__GPIO_1_15
++			MX28_PAD_LCD_D16__GPIO_1_16
++			MX28_PAD_LCD_D17__GPIO_1_17
++			MX28_PAD_LCD_D18__GPIO_1_18
++			MX28_PAD_LCD_D19__GPIO_1_19
++			MX28_PAD_LCD_D20__GPIO_1_20
++			MX28_PAD_LCD_D21__GPIO_1_21
++			MX28_PAD_LCD_D22__GPIO_1_22
++			MX28_PAD_LCD_D23__GPIO_1_23
++			MX28_PAD_SSP0_DETECT__GPIO_2_9
++			MX28_PAD_SSP1_DATA3__GPIO_2_15
++		>;
++		fsl,drive-strength = <MXS_DRIVE_4mA>;
++		fsl,voltage = <MXS_VOLTAGE_HIGH>;
++		fsl,pull-up = <MXS_PULL_ENABLE>;
++	};
++
++	/* Z-Wave reset is left as an input with the pad pull-up enabled */
++	hog_pins_wink_pu: hog-pu@0 {
++		reg = <0>;
++		fsl,pinmux-ids = <
++			MX28_PAD_LCD_D07__GPIO_1_7
++		>;
++		fsl,drive-strength = <MXS_DRIVE_4mA>;
++		fsl,voltage = <MXS_VOLTAGE_HIGH>;
++		fsl,pull-up = <MXS_PULL_ENABLE>;
++	};
++
++	auart4_pins_wink: auart4-wink@0 {
++		reg = <0>;
++		fsl,pinmux-ids = <
++			MX28_PAD_SAIF0_BITCLK__AUART4_RX
++			MX28_PAD_SAIF0_SDATA0__AUART4_TX
++			MX28_PAD_SAIF0_MCLK__AUART4_CTS
++			MX28_PAD_SAIF0_LRCLK__AUART4_RTS
++		>;
++		fsl,drive-strength = <MXS_DRIVE_8mA>;
++		fsl,voltage = <MXS_VOLTAGE_HIGH>;
++		fsl,pull-up = <MXS_PULL_DISABLE>;
++	};
++
++	duart_pins_wink: duart-wink@0 {
++		reg = <0>;
++		fsl,pinmux-ids = <
++			MX28_PAD_I2C0_SCL__DUART_RX
++			MX28_PAD_I2C0_SDA__DUART_TX
++		>;
++		fsl,drive-strength = <MXS_DRIVE_8mA>;
++		fsl,voltage = <MXS_VOLTAGE_HIGH>;
++		fsl,pull-up = <MXS_PULL_DISABLE>;
++	};
++
++	gpmi_pins_wink: gpmi-nand-wink@0 {
++		reg = <0>;
++		fsl,pinmux-ids = <
++			MX28_PAD_GPMI_CE1N__GPMI_CE1N
++			MX28_PAD_GPMI_RDY1__GPMI_READY1
++		>;
++		fsl,drive-strength = <MXS_DRIVE_4mA>;
++		fsl,voltage = <MXS_VOLTAGE_HIGH>;
++		fsl,pull-up = <MXS_PULL_DISABLE>;
++	};
++
++	/* SSP0 4-bit; the card-detect pad is used as GPIO2_9 */
++	mmc0_4bit_pins_wink: mmc0-4bit-wink@0 {
++		reg = <0>;
++		fsl,pinmux-ids = <
++			MX28_PAD_SSP0_DATA0__SSP0_D0
++			MX28_PAD_SSP0_DATA1__SSP0_D1
++			MX28_PAD_SSP0_DATA2__SSP0_D2
++			MX28_PAD_SSP0_DATA3__SSP0_D3
++			MX28_PAD_SSP0_CMD__SSP0_CMD
++			MX28_PAD_SSP0_SCK__SSP0_SCK
++		>;
++		fsl,drive-strength = <MXS_DRIVE_8mA>;
++		fsl,voltage = <MXS_VOLTAGE_HIGH>;
++		fsl,pull-up = <MXS_PULL_ENABLE>;
++	};
++
++	pwm1_pins_wink: pwm1-wink@0 {
++		reg = <0>;
++		fsl,pinmux-ids = <
++			MX28_PAD_PWM1__PWM_1
++		>;
++		fsl,drive-strength = <MXS_DRIVE_8mA>;
++		fsl,voltage = <MXS_VOLTAGE_HIGH>;
++		fsl,pull-up = <MXS_PULL_DISABLE>;
++	};
++};
++
++&pwm {
++	pinctrl-names = "default";
++	pinctrl-0 = <&pwm0_pins_a &pwm1_pins_wink &pwm3_pins_a>;
++	status = "okay";
++};
++
++/* BCM4334 Wi-Fi on SDIO */
++&ssp0 {
++	#address-cells = <1>;
++	#size-cells = <0>;
++	pinctrl-names = "default";
++	pinctrl-0 = <&mmc0_4bit_pins_wink &mmc0_sck_cfg>;
++	bus-width = <4>;
++	non-removable;
++	keep-power-in-suspend;
++	mmc-pwrseq = <&wifi_pwrseq>;
++	status = "okay";
++
++	wifi@1 {
++		compatible = "brcm,bcm4334-fmac", "brcm,bcm4329-fmac";
++		reg = <1>;
++	};
++};
+-- 
+2.53.0
+

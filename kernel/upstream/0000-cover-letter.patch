@@ -1,0 +1,38 @@
+From 64666ef4e54994eb9b1649cc7688ad608c6e2f57 Mon Sep 17 00:00:00 2001
+From: Alex Gompper <2645149+alxgmpr@users.noreply.github.com>
+Date: Sun, 6 Dec 2026 13:10:19 -0700
+Subject: [PATCH 0/5] ARM: dts: mxs: Add Wink Hub v1
+
+This series adds the Wink Hub v1, an i.MX283 home automation hub with a
+BCM4334 Wi-Fi/Bluetooth module and Zigbee, Z-Wave, Lutron Clear Connect
+and Kidde radio coprocessors on the application UARTs.
+
+Two binding patches let the board DTS validate: gpio-mxs gains
+gpio-line-names and GPIO hogs, and the Broadcom Bluetooth binding
+references bluetooth-controller.yaml so local-bd-address is allowed
+(hci_bcm already uses it for controllers with the default address).
+
+The Ethernet MAC is described but disabled: production units have the
+LAN8742A PHY footprint unpopulated.
+
+Alex Gompper (5):
+  dt-bindings: vendor-prefixes: Add Wink Labs
+  dt-bindings: gpio: gpio-mxs: Allow gpio-line-names and GPIO hogs
+  dt-bindings: net: bluetooth: brcm: Reference bluetooth-controller.yaml
+  dt-bindings: arm: fsl: Add Wink Hub v1
+  ARM: dts: mxs: Add Wink Hub v1
+
+ .../devicetree/bindings/arm/fsl.yaml          |   1 +
+ .../devicetree/bindings/gpio/gpio-mxs.yaml    |  10 +
+ .../net/bluetooth/brcm,bluetooth.yaml         |   1 +
+ .../devicetree/bindings/vendor-prefixes.yaml  |   2 +
+ arch/arm/boot/dts/nxp/mxs/Makefile            |   1 +
+ arch/arm/boot/dts/nxp/mxs/imx28-wink-hub.dts  | 417 ++++++++++++++++++
+ 6 files changed, 432 insertions(+)
+ create mode 100644 arch/arm/boot/dts/nxp/mxs/imx28-wink-hub.dts
+
+
+base-commit: 55b53566aca7ffffa2b0447ffc02e6b1dabca634
+-- 
+2.53.0
+
