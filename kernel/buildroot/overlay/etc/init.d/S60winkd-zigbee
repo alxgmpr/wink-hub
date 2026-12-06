@@ -1,0 +1,20 @@
+#!/bin/sh
+# EM357 Zigbee router (winkd). Logs to syslog (tag winkd-zigbee).
+DAEMON=/usr/bin/winkd
+PIDFILE=/var/run/winkd-zigbee.pid
+case "$1" in
+start)
+	printf "Starting winkd zigbee: "
+	start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON" -- zigbee -syslog && echo OK || echo FAIL
+	;;
+stop)
+	printf "Stopping winkd zigbee: "
+	start-stop-daemon -K -q -p "$PIDFILE" && rm -f "$PIDFILE"; echo OK
+	;;
+restart)
+	"$0" stop; sleep 1; "$0" start
+	;;
+*)
+	echo "usage: $0 start|stop|restart"; exit 1
+	;;
+esac

@@ -1,0 +1,8 @@
+#!/bin/sh
+# busybox ntpd against the gateway (/etc/ntp.conf). No RTC on the hub.
+case "$1" in
+start) printf "Starting ntpd: "; start-stop-daemon -S -q -x /usr/sbin/ntpd -- -S /bin/true && echo OK || echo FAIL ;;
+stop) printf "Stopping ntpd: "; start-stop-daemon -K -q -x /usr/sbin/ntpd; echo OK ;;
+restart) "$0" stop; sleep 1; "$0" start ;;
+*) echo "usage: $0 start|stop|restart"; exit 1 ;;
+esac
