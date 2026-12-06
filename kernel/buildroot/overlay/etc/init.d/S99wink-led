@@ -5,7 +5,7 @@ case "$1" in
 start)
 	[ -d "$LED" ] || exit 0
 	echo "0 0 255" > "$LED/multi_intensity"
-	echo 128 > "$LED/brightness"
+	echo 4 > "$LED/brightness"
 	;;
 stop)
 	[ -d "$LED" ] && echo 0 > "$LED/brightness"
