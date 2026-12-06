@@ -56,14 +56,21 @@ func (b pbuf) fixed32(field int, v uint32) pbuf {
 
 var errPB = errors.New("espapi: malformed protobuf")
 
-// fields decodes a message into field -> last varint value (enough for the
-// requests a Bluetooth proxy receives: flags, mode, api versions).
-func fields(msg []byte) (map[int]uint64, error) {
-	out := map[int]uint64{}
+// pmsg is a decoded message: the last value seen for each field, by wire type.
+type pmsg struct {
+	v   map[int]uint64 // varint
+	b   map[int][]byte // length-delimited
+	f32 map[int]uint32 // fixed32
+}
+
+func (m pmsg) float(f int) float32 { return math.Float32frombits(m.f32[f]) }
+
+func decode(msg []byte) (pmsg, error) {
+	out := pmsg{v: map[int]uint64{}, b: map[int][]byte{}, f32: map[int]uint32{}}
 	for len(msg) > 0 {
 		key, n := binary.Uvarint(msg)
 		if n <= 0 {
-			return nil, errPB
+			return out, errPB
 		}
 		msg = msg[n:]
 		f, wt := int(key>>3), key&7
@@ -71,28 +78,43 @@ func fields(msg []byte) (map[int]uint64, error) {
 		case 0:
 			v, n := binary.Uvarint(msg)
 			if n <= 0 {
-				return nil, errPB
+				return out, errPB
 			}
-			out[f], msg = v, msg[n:]
+			out.v[f], msg = v, msg[n:]
 		case 1:
 			if len(msg) < 8 {
-				return nil, errPB
+				return out, errPB
 			}
 			msg = msg[8:]
 		case 2:
 			l, n := binary.Uvarint(msg)
 			if n <= 0 || l > math.MaxInt32 || uint64(len(msg)-n) < l {
-				return nil, errPB
+				return out, errPB
 			}
+			out.b[f] = msg[n : n+int(l)]
 			msg = msg[n+int(l):]
 		case 5:
 			if len(msg) < 4 {
-				return nil, errPB
+				return out, errPB
 			}
-			msg = msg[4:]
+			out.f32[f], msg = binary.LittleEndian.Uint32(msg), msg[4:]
 		default:
-			return nil, errPB
+			return out, errPB
 		}
 	}
 	return out, nil
+}
+
+func (b pbuf) float(field int, v float32) pbuf {
+	if v == 0 {
+		return b
+	}
+	return b.fixed32(field, math.Float32bits(v))
+}
+
+func (b pbuf) strs(field int, ss []string) pbuf {
+	for _, s := range ss {
+		b = b.bytes(field, []byte(s))
+	}
+	return b
 }

@@ -1,16 +1,18 @@
+// Package espapi implements the server side of the ESPHome native API:
+// plaintext or Noise-encrypted framing, a Bluetooth proxy (raw advertisements
+// and GATT connections), and a few sensor and light entities.
 package espapi
 
 import (
 	"bufio"
-	"encoding/binary"
 	"fmt"
-	"io"
+	"hash/fnv"
 	"net"
 	"sync"
 	"time"
 )
 
-// Message type IDs (esphome/components/api/api.proto, API 1.20).
+// Message type IDs (esphome/components/api/api.proto).
 const (
 	msgHelloRequest              = 1
 	msgHelloResponse             = 2
@@ -23,17 +25,40 @@ const (
 	msgDeviceInfoRequest         = 9
 	msgDeviceInfoResponse        = 10
 	msgListEntitiesRequest       = 11
+	msgListEntitiesLight         = 15
+	msgListEntitiesSensor        = 16
 	msgListEntitiesDone          = 19
 	msgSubscribeStates           = 20
+	msgLightState                = 24
+	msgSensorState               = 25
 	msgSubscribeLogs             = 28
+	msgLightCommand              = 32
 	msgSubscribeHAServices       = 34
 	msgGetTimeRequest            = 36
 	msgGetTimeResponse           = 37
 	msgSubscribeHAStates         = 38
 	msgSubscribeBLEAdvertise     = 66
+	msgBLEDeviceRequest          = 68
+	msgBLEConnectionResponse     = 69
+	msgBLEGetServices            = 70
+	msgBLEServices               = 71
+	msgBLEServicesDone           = 72
+	msgBLERead                   = 73
+	msgBLEReadResponse           = 74
+	msgBLEWrite                  = 75
+	msgBLEReadDescriptor         = 76
+	msgBLEWriteDescriptor        = 77
+	msgBLENotify                 = 78
+	msgBLENotifyData             = 79
 	msgSubscribeConnectionsFree  = 80
 	msgConnectionsFreeResponse   = 81
+	msgBLEGATTError              = 82
+	msgBLEWriteResponse          = 83
+	msgBLENotifyResponse         = 84
+	msgBLEPairingResponse        = 85
+	msgBLEUnpairingResponse      = 86
 	msgUnsubscribeBLEAdvertise   = 87
+	msgBLEClearCacheResponse     = 88
 	msgBLERawAdvertisements      = 93
 	msgScannerStateResponse      = 126
 	msgScannerSetModeRequest     = 127
@@ -43,10 +68,12 @@ const (
 
 // Bluetooth proxy feature flags (aioesphomeapi BluetoothProxyFeature).
 const (
-	FeaturePassiveScan     = 1 << 0
-	FeatureRawAdvertise    = 1 << 5
-	FeatureStateAndMode    = 1 << 6
-	subscriptionRawAdverts = 1 << 0
+	FeaturePassiveScan       = 1 << 0
+	FeatureActiveConnections = 1 << 1
+	FeatureRemoteCaching     = 1 << 2
+	FeatureRawAdvertise      = 1 << 5
+	FeatureStateAndMode      = 1 << 6
+	subscriptionRawAdverts   = 1 << 0
 )
 
 // Advertisement is one received LE advertising or scan-response report.
@@ -61,6 +88,8 @@ type Advertisement struct {
 type Scanner interface {
 	SetActive(active bool) error
 	Active() bool
+	Pause() error
+	Resume() error
 }
 
 type Info struct {
@@ -71,37 +100,54 @@ type Server struct {
 	Info    Info
 	Scanner Scanner
 	Log     func(string, ...any)
+	Key     []byte    // 32-byte Noise PSK; nil serves plaintext
+	Dial    DialFunc  // GATT connections; nil advertises scanning only
+	Sensors []*Sensor // polled by UpdateSensors
+	Lights  []*Light
 
 	mu      sync.Mutex
 	clients map[*conn]struct{}
+	ble     map[uint64]*bleConn
 }
 
 type conn struct {
 	c       net.Conn
-	wmu     sync.Mutex
+	f       framer
 	adverts bool // subscribed to raw advertisements
+	states  bool // subscribed to entity states
+	free    bool // subscribed to connection-slot updates
 }
 
-func (c *conn) send(typ int, payload []byte) error {
-	b := []byte{0}
-	b = binary.AppendUvarint(b, uint64(len(payload)))
-	b = binary.AppendUvarint(b, uint64(typ))
-	b = append(b, payload...)
-	c.wmu.Lock()
-	defer c.wmu.Unlock()
-	c.c.SetWriteDeadline(time.Now().Add(5 * time.Second))
-	_, err := c.c.Write(b)
-	return err
+func (c *conn) send(typ int, payload []byte) error { return c.f.write(typ, payload) }
+
+func (s *Server) features() uint64 {
+	f := uint64(FeaturePassiveScan | FeatureRawAdvertise | FeatureStateAndMode)
+	if s.Dial != nil {
+		f |= FeatureActiveConnections | FeatureRemoteCaching
+	}
+	return f
 }
 
 func (s *Server) Serve(l net.Listener) error {
+	s.mu.Lock()
 	s.clients = map[*conn]struct{}{}
+	s.ble = map[uint64]*bleConn{}
+	s.mu.Unlock()
 	for {
 		nc, err := l.Accept()
 		if err != nil {
 			return err
 		}
-		go s.handle(&conn{c: nc})
+		go s.handle(nc)
+	}
+}
+
+// each calls fn for every connected client, under the server lock.
+func (s *Server) each(fn func(*conn)) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for c := range s.clients {
+		fn(c)
 	}
 }
 
@@ -116,15 +162,13 @@ func (s *Server) Publish(ads []Advertisement) {
 		m = m.forceVarint(1, a.Address).sint(2, int64(a.RSSI)).varint(3, uint64(a.AddressType)).bytes(4, a.Data)
 		msg = msg.bytes(1, m)
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for c := range s.clients {
+	s.each(func(c *conn) {
 		if c.adverts {
 			if err := c.send(msgBLERawAdvertisements, msg); err != nil {
 				c.c.Close()
 			}
 		}
-	}
+	})
 }
 
 func (s *Server) scannerState() []byte {
@@ -139,15 +183,25 @@ func (s *Server) scannerState() []byte {
 // BroadcastScannerState tells every client the current scanner mode.
 func (s *Server) BroadcastScannerState() {
 	st := s.scannerState()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for c := range s.clients {
-		c.send(msgScannerStateResponse, st)
-	}
+	s.each(func(c *conn) { c.send(msgScannerStateResponse, st) })
 }
 
-func (s *Server) handle(c *conn) {
-	addr := c.c.RemoteAddr().String()
+func (s *Server) handle(nc net.Conn) {
+	addr := nc.RemoteAddr().String()
+	r := bufio.NewReader(nc)
+	c := &conn{c: nc}
+	defer nc.Close()
+	nc.SetReadDeadline(time.Now().Add(30 * time.Second))
+	if s.Key != nil {
+		f, err := noiseHandshake(nc, r, s.Key, s.Info.Name, macNoColons(s.Info.MAC))
+		if err != nil {
+			s.Log("api: %s: %v", addr, err)
+			return
+		}
+		c.f = f
+	} else {
+		c.f = &plainFramer{c: nc, r: r}
+	}
 	s.Log("api: client %s connected", addr)
 	s.mu.Lock()
 	s.clients[c] = struct{}{}
@@ -156,49 +210,47 @@ func (s *Server) handle(c *conn) {
 		s.mu.Lock()
 		delete(s.clients, c)
 		s.mu.Unlock()
-		c.c.Close()
+		s.dropBLE(c)
 		s.Log("api: client %s disconnected", addr)
 	}()
-	r := bufio.NewReader(c.c)
 	for {
-		c.c.SetReadDeadline(time.Now().Add(3 * time.Minute)) // HA pings every ~20 s
-		pre, err := r.ReadByte()
+		nc.SetReadDeadline(time.Now().Add(3 * time.Minute)) // HA pings every ~20 s
+		typ, p, err := c.f.read()
 		if err != nil {
 			return
 		}
-		if pre != 0 {
-			s.Log("api: %s: encrypted/unknown framing (0x%02x); this proxy speaks plaintext only", addr, pre)
-			return
-		}
-		n, err := binary.ReadUvarint(r)
-		if err != nil || n > 1<<16 {
-			return
-		}
-		typ, err := binary.ReadUvarint(r)
-		if err != nil {
-			return
-		}
-		payload := make([]byte, n)
-		if _, err := io.ReadFull(r, payload); err != nil {
-			return
-		}
-		if err := s.dispatch(c, int(typ), payload); err != nil {
+		if err := s.dispatch(c, typ, p); err != nil {
 			s.Log("api: %s: %v", addr, err)
 			return
 		}
 	}
 }
 
+func macNoColons(mac string) string {
+	out := make([]byte, 0, 12)
+	for i := 0; i < len(mac); i++ {
+		ch := mac[i]
+		if ch == ':' {
+			continue
+		}
+		if ch >= 'A' && ch <= 'F' {
+			ch += 'a' - 'A'
+		}
+		out = append(out, ch)
+	}
+	return string(out)
+}
+
 func (s *Server) dispatch(c *conn, typ int, p []byte) error {
-	f, err := fields(p)
+	m, err := decode(p)
 	if err != nil {
 		return err
 	}
 	switch typ {
 	case msgHelloRequest:
-		var m pbuf
-		m = m.forceVarint(1, 1).forceVarint(2, 20).str(3, "winkd "+s.Info.Version).str(4, s.Info.Name)
-		return c.send(msgHelloResponse, m)
+		var r pbuf
+		r = r.forceVarint(1, 1).forceVarint(2, 20).str(3, "winkd "+s.Info.Version).str(4, s.Info.Name)
+		return c.send(msgHelloResponse, r)
 	case msgAuthRequest:
 		return c.send(msgAuthResponse, nil)
 	case msgDisconnectRequest:
@@ -207,23 +259,58 @@ func (s *Server) dispatch(c *conn, typ int, p []byte) error {
 	case msgPingRequest:
 		return c.send(msgPingResponse, nil)
 	case msgDeviceInfoRequest:
-		var m pbuf
-		m = m.str(2, s.Info.Name).str(3, s.Info.MAC).str(4, s.Info.Version).
+		var r pbuf
+		r = r.str(2, s.Info.Name).str(3, s.Info.MAC).str(4, s.Info.Version).
 			str(5, time.Now().UTC().Format("Jan 02 2006, 15:04:05")).str(6, s.Info.Model).
-			varint(15, FeaturePassiveScan|FeatureRawAdvertise|FeatureStateAndMode).
-			str(12, s.Info.Manufacturer).str(13, s.Info.FriendlyName).str(18, s.Info.BTMAC)
-		return c.send(msgDeviceInfoResponse, m)
+			varint(15, s.features()).
+			str(12, s.Info.Manufacturer).str(13, s.Info.FriendlyName).str(18, s.Info.BTMAC).
+			boolean(19, s.Key != nil)
+		return c.send(msgDeviceInfoResponse, r)
 	case msgDeviceCapabilitiesRequest:
-		var bt, m pbuf
-		bt = bt.varint(1, FeaturePassiveScan|FeatureRawAdvertise|FeatureStateAndMode).bytes(2, []byte(s.Info.BTMAC))
-		return c.send(msgDeviceCapabilities, m.bytes(1, bt))
+		var bt, r pbuf
+		bt = bt.varint(1, s.features()).bytes(2, []byte(s.Info.BTMAC))
+		return c.send(msgDeviceCapabilities, r.bytes(1, bt))
 	case msgListEntitiesRequest:
+		for _, l := range s.Lights {
+			if err := c.send(msgListEntitiesLight, l.list()); err != nil {
+				return err
+			}
+		}
+		for _, x := range s.Sensors {
+			if err := c.send(msgListEntitiesSensor, x.list()); err != nil {
+				return err
+			}
+		}
 		return c.send(msgListEntitiesDone, nil)
-	case msgSubscribeStates, msgSubscribeLogs, msgSubscribeHAServices, msgSubscribeHAStates, msgGetTimeResponse:
+	case msgSubscribeStates:
+		s.mu.Lock()
+		c.states = true
+		s.mu.Unlock()
+		for _, l := range s.Lights {
+			c.send(msgLightState, l.state())
+		}
+		for _, x := range s.Sensors {
+			c.send(msgSensorState, x.state())
+		}
+		return nil
+	case msgLightCommand:
+		for _, l := range s.Lights {
+			if l.key() == m.f32[1] {
+				l.command(m)
+				st := l.state()
+				s.each(func(c *conn) {
+					if c.states {
+						c.send(msgLightState, st)
+					}
+				})
+			}
+		}
+		return nil
+	case msgSubscribeLogs, msgSubscribeHAServices, msgSubscribeHAStates, msgGetTimeResponse:
 		return nil
 	case msgSubscribeBLEAdvertise:
-		if f[1]&subscriptionRawAdverts == 0 {
-			s.Log("api: client wants parsed advertisements (flags %d); only raw is supported", f[1])
+		if m.v[1]&subscriptionRawAdverts == 0 {
+			s.Log("api: client wants parsed advertisements (flags %d); only raw is supported", m.v[1])
 		}
 		s.mu.Lock()
 		c.adverts = true
@@ -235,16 +322,123 @@ func (s *Server) dispatch(c *conn, typ int, p []byte) error {
 		s.mu.Unlock()
 		return nil
 	case msgSubscribeConnectionsFree:
-		var m pbuf
-		return c.send(msgConnectionsFreeResponse, m.forceVarint(1, 0).forceVarint(2, 0))
+		s.mu.Lock()
+		c.free = true
+		r := s.connectionsFree()
+		s.mu.Unlock()
+		return c.send(msgConnectionsFreeResponse, r)
 	case msgScannerSetModeRequest:
-		if err := s.Scanner.SetActive(f[1] == 1); err != nil {
+		if err := s.Scanner.SetActive(m.v[1] == 1); err != nil {
 			s.Log("api: set scanner mode: %v", err)
 		}
 		s.BroadcastScannerState()
+		return nil
+	case msgBLEDeviceRequest, msgBLEGetServices, msgBLERead, msgBLEWrite,
+		msgBLEReadDescriptor, msgBLEWriteDescriptor, msgBLENotify:
+		s.bleRequest(c, typ, m)
 		return nil
 	default:
 		s.Log("api: ignoring message type %d (%d bytes)", typ, len(p))
 		return nil
 	}
+}
+
+// entityKey is the FNV-1 hash ESPHome uses for entity keys.
+func entityKey(objectID string) uint32 {
+	h := fnv.New32()
+	h.Write([]byte(objectID))
+	return h.Sum32()
+}
+
+// Sensor is a numeric sensor entity, read on each UpdateSensors call.
+type Sensor struct {
+	ObjectID, Name, Unit, DeviceClass, Icon string
+	StateClass, Accuracy                    int // 1 = measurement
+	Diagnostic                              bool
+	Read                                    func() (float32, bool)
+
+	mu   sync.Mutex
+	val  float32
+	have bool
+}
+
+func (x *Sensor) list() []byte {
+	var m pbuf
+	m = m.str(1, x.ObjectID).fixed32(2, entityKey(x.ObjectID)).str(3, x.Name).str(5, x.Icon).
+		str(6, x.Unit).varint(7, uint64(x.Accuracy)).str(9, x.DeviceClass).varint(10, uint64(x.StateClass))
+	if x.Diagnostic {
+		m = m.varint(13, 2)
+	}
+	return m
+}
+
+func (x *Sensor) state() []byte {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	var m pbuf
+	m = m.fixed32(1, entityKey(x.ObjectID)).float(2, x.val).boolean(3, !x.have)
+	return m
+}
+
+// UpdateSensors reads every sensor and pushes the values to subscribed clients.
+func (s *Server) UpdateSensors() {
+	for _, x := range s.Sensors {
+		v, ok := x.Read()
+		x.mu.Lock()
+		x.val, x.have = v, ok
+		x.mu.Unlock()
+		st := x.state()
+		s.each(func(c *conn) {
+			if c.states {
+				c.send(msgSensorState, st)
+			}
+		})
+	}
+}
+
+// LightState is an RGB light's state; colors are 0..1, already normalized.
+type LightState struct {
+	On               bool
+	Brightness       float32
+	Red, Green, Blue float32
+}
+
+// Light is an RGB light entity.
+type Light struct {
+	ObjectID, Name string
+	Get            func() LightState
+	Set            func(LightState)
+	mu             sync.Mutex
+}
+
+const colorModeRGB = 35
+
+func (l *Light) key() uint32 { return entityKey(l.ObjectID) }
+
+func (l *Light) list() []byte {
+	var m pbuf
+	return m.str(1, l.ObjectID).fixed32(2, l.key()).str(3, l.Name).varint(12, colorModeRGB).str(14, "mdi:led-on")
+}
+
+func (l *Light) state() []byte {
+	st := l.Get()
+	var m pbuf
+	return m.fixed32(1, l.key()).boolean(2, st.On).float(3, st.Brightness).varint(11, colorModeRGB).
+		float(10, 1).float(4, st.Red).float(5, st.Green).float(6, st.Blue)
+}
+
+func (l *Light) command(m pmsg) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	st := l.Get()
+	if m.v[2] != 0 {
+		st.On = m.v[3] != 0
+	}
+	if m.v[4] != 0 {
+		st.Brightness = m.float(5)
+	}
+	if m.v[6] != 0 {
+		st.Red, st.Green, st.Blue = m.float(7), m.float(8), m.float(9)
+	}
+	l.Set(st)
 }

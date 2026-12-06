@@ -2,7 +2,10 @@
 
 package hci
 
-import "errors"
+import (
+	"errors"
+	"time"
+)
 
 type Report struct {
 	EventType, AddrType byte
@@ -19,3 +22,9 @@ func (*Scanner) SetActive(bool) error   { return errors.New("hci: linux only") }
 func (*Scanner) Active() bool           { return false }
 func (*Scanner) Addr() (string, error)  { return "", errors.New("hci: linux only") }
 func (*Scanner) Close() error           { return nil }
+func (*Scanner) Pause() error           { return nil }
+func (*Scanner) Resume() error          { return nil }
+
+func DialATT(uint64, bool, time.Duration, <-chan struct{}) (*ATT, error) {
+	return nil, errors.New("hci: linux only")
+}

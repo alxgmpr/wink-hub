@@ -3,7 +3,9 @@
 //	winkd zigbee [-tty /dev/ttyAPP4]            run the EM357 as a Zigbee router
 //	winkd zigbee-commission -pan .. -extpan .. -channel .. -tc ..   (network key hex on stdin)
 //	winkd zigbee-info                           print what the NCP holds (no key material)
-//	winkd btproxy [-listen :6053] [-hci 0]      ESPHome-API Bluetooth proxy for Home Assistant
+//	winkd btproxy [-listen :6053] [-hci 0] [-key file] [-connect=true]
+//	                                            ESPHome-API device for Home Assistant: Bluetooth
+//	                                            proxy, status LED, hub health sensors
 package main
 
 import (
@@ -18,6 +20,7 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -58,9 +61,11 @@ func main() {
 	case "btproxy":
 		listen := fs.String("listen", ":6053", "ESPHome API listen address")
 		dev := fs.Int("hci", 0, "HCI device index")
+		key := fs.String("key", "", "Noise API key file (base64, created if missing); empty serves plaintext")
+		conns := fs.Bool("connect", true, "proxy GATT connections, not just advertisements")
 		fs.Parse(args)
 		setupLog(*useSyslog, "winkd-btproxy")
-		runBTProxy(*listen, *dev)
+		runBTProxy(*listen, *dev, *key, *conns)
 	case "zigbee-info":
 		fs.Parse(args)
 		setupLog(false, "")
@@ -233,7 +238,7 @@ func info(tty string) {
 
 const version = "2026.12.0"
 
-func runBTProxy(listen string, dev int) {
+func runBTProxy(listen string, dev int, keyFile string, conns bool) {
 	sc, err := hci.Open(dev)
 	if err != nil {
 		log.Fatal(err)
@@ -251,12 +256,29 @@ func runBTProxy(listen string, dev int) {
 		Info: espapi.Info{Name: "wink-hub", FriendlyName: "Wink Hub", MAC: mac,
 			BTMAC: btmac, Model: "Wink Hub v1 (BCM4334)", Manufacturer: "Wink", Version: version},
 		Scanner: sc, Log: log.Printf,
+		Lights:  []*espapi.Light{statusLED()},
+		Sensors: hubSensors(),
 	}
+	if keyFile != "" {
+		if srv.Key, err = espapi.LoadOrCreateKey(keyFile); err != nil {
+			log.Fatal(err)
+		}
+	}
+	if conns {
+		srv.Dial = hci.DialATT
+	}
+	go func() {
+		for {
+			srv.UpdateSensors()
+			time.Sleep(time.Minute)
+		}
+	}()
 	l, err := net.Listen("tcp", listen)
 	if err != nil {
 		log.Fatal(err)
 	}
-	log.Printf("btproxy: ESPHome API on %s, scanning on hci%d (%s), mac %s", listen, dev, btmac, mac)
+	log.Printf("btproxy: ESPHome API on %s (encrypted %v), scanning on hci%d (%s), mac %s, connections %v",
+		listen, srv.Key != nil, dev, btmac, mac, conns)
 	go func() { log.Fatal(srv.Serve(l)) }()
 
 	// Batch reports like ESPHome does: flush every 100 ms or at 16 entries.
@@ -277,7 +299,22 @@ func runBTProxy(listen string, dev int) {
 			batch = batch[:0]
 		}
 	}()
+	// The kernel's own connection scan can leave scanning off; restart it
+	// if reports stop.
+	var last atomic.Int64
+	last.Store(time.Now().Unix())
+	go func() {
+		for range time.Tick(5 * time.Second) {
+			if time.Since(time.Unix(last.Load(), 0)) > 15*time.Second {
+				if err := sc.Resume(); err != nil {
+					log.Printf("btproxy: restart scan: %v", err)
+				}
+				last.Store(time.Now().Unix())
+			}
+		}
+	}()
 	err = sc.Run(func(r hci.Report) {
+		last.Store(time.Now().Unix())
 		select {
 		case reports <- r:
 		default:

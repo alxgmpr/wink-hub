@@ -1,11 +1,15 @@
 #!/bin/sh
-# ESPHome-API Bluetooth proxy (winkd), TCP 6053. Owns hci0 (no bluetoothd).
+# ESPHome-API device (winkd), TCP 6053: Bluetooth proxy (owns hci0, no
+# bluetoothd), status LED, hub sensors. Noise-encrypted with the key in
+# $KEY, created on first start; Home Assistant needs the same key.
 DAEMON=/usr/bin/winkd
 PIDFILE=/var/run/winkd-btproxy.pid
+KEY=/var/lib/winkd/api.key
 case "$1" in
 start)
 	printf "Starting winkd btproxy: "
-	start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON" -- btproxy -syslog && echo OK || echo FAIL
+	mkdir -p /var/lib/winkd
+	start-stop-daemon -S -q -b -m -p "$PIDFILE" -x "$DAEMON" -- btproxy -syslog -key "$KEY" && echo OK || echo FAIL
 	;;
 stop)
 	printf "Stopping winkd btproxy: "

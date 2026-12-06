@@ -8,7 +8,7 @@ then serve a local Home Assistant install, with no cloud.
 |---|---|---|
 | Zigbee (EM357) | `winkd zigbee`: a router in an existing Zigbee2MQTT network | Z2M router |
 | Z-Wave (SD3502) | ser2net on :6639; the chip joins another controller's network as a secondary/repeater | Z-Wave JS node |
-| Bluetooth (BCM4334) | `winkd btproxy`: passive LE scanner, ESPHome native API on :6053 | Bluetooth proxy |
+| Bluetooth (BCM4334) | `winkd btproxy`: LE scanner and GATT connections (3 slots), Noise-encrypted ESPHome native API on :6053 | Bluetooth proxy, plus the status LED (RGB light) and hub health sensors |
 | Lutron Clear Connect | stock `lutron-core` on ttyAPP2 | not bridged yet |
 | Kidde | ser2net on :6641 | unused |
 

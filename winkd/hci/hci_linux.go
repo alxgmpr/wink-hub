@@ -75,7 +75,54 @@ func Open(dev int) (*Scanner, error) {
 		syscall.Close(fd)
 		return nil, fmt.Errorf("HCI_FILTER: %v", e)
 	}
+	if err := enableLE(dev); err != nil {
+		syscall.Close(fd)
+		return nil, err
+	}
 	return &Scanner{fd: fd, dev: dev, cmd: make(chan []byte, 8)}, nil
+}
+
+// enableLE sets the kernel's LE-enabled flag through the management
+// interface (what bluetoothd does at start). Without it the kernel refuses
+// to create LE connections for L2CAP sockets (ECONNREFUSED).
+func enableLE(dev int) error {
+	fd, err := syscall.Socket(afBluetooth, syscall.SOCK_RAW|syscall.SOCK_CLOEXEC, btprotoHCI)
+	if err != nil {
+		return fmt.Errorf("mgmt socket: %w", err)
+	}
+	defer syscall.Close(fd)
+	sa := [6]byte{}
+	binary.LittleEndian.PutUint16(sa[0:], afBluetooth)
+	binary.LittleEndian.PutUint16(sa[2:], 0xffff) // HCI_DEV_NONE
+	binary.LittleEndian.PutUint16(sa[4:], 3)      // HCI_CHANNEL_CONTROL
+	if _, _, e := syscall.Syscall(syscall.SYS_BIND, uintptr(fd), uintptr(unsafe.Pointer(&sa[0])), 6); e != 0 {
+		return fmt.Errorf("mgmt bind: %v", e)
+	}
+	const opSetLE = 0x000D
+	cmd := []byte{opSetLE, 0, byte(dev), byte(dev >> 8), 1, 0, 1}
+	if _, err := syscall.Write(fd, cmd); err != nil {
+		return fmt.Errorf("mgmt set LE: %w", err)
+	}
+	tv := syscall.NsecToTimeval(int64(3 * time.Second))
+	syscall.SetsockoptTimeval(fd, syscall.SOL_SOCKET, syscall.SO_RCVTIMEO, &tv)
+	buf := make([]byte, 64)
+	for {
+		n, err := syscall.Read(fd, buf)
+		if err != nil {
+			return fmt.Errorf("mgmt set LE: %w", err)
+		}
+		// event(2) index(2) len(2), then for Command Complete/Status: opcode(2) status(1)
+		if n < 9 {
+			continue
+		}
+		ev, op, st := binary.LittleEndian.Uint16(buf), binary.LittleEndian.Uint16(buf[6:]), buf[8]
+		if (ev == 1 || ev == 2) && op == opSetLE {
+			if st != 0 {
+				return fmt.Errorf("mgmt set LE: status 0x%02x", st)
+			}
+			return nil
+		}
+	}
 }
 
 // Addr returns the controller's public address, e.g. "00:21:CC:xx:xx:xx".
@@ -145,6 +192,21 @@ func (s *Scanner) SetActive(active bool) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return s.start(active)
+}
+
+// Pause stops scanning so the kernel can initiate an LE connection;
+// Resume restarts it in the current mode. The kernel's own connection
+// scan leaves scanning disabled afterwards, so call Resume when done.
+func (s *Scanner) Pause() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.command(opLESetScanEnable, []byte{0, 0})
+}
+
+func (s *Scanner) Resume() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.start(s.active)
 }
 
 func (s *Scanner) Active() bool {
